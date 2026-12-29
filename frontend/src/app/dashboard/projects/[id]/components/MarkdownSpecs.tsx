@@ -1,7 +1,8 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useCallback } from "react";
 import api from "@/lib/api";
+import { useLoad } from "@/hooks/useLoad";
 import { Plus, Trash2, FileText, Edit2, X, Save, Eye } from "lucide-react";
 import LoadError from "@/components/LoadError";
 import MarkdownRenderer from "./MarkdownRenderer";
@@ -20,9 +21,11 @@ interface MarkdownSpecsProps {
 }
 
 export default function MarkdownSpecs({ projectId, canDelete }: MarkdownSpecsProps) {
-  const [docs, setDocs] = useState<Document[]>([]);
-  const [isLoaded, setIsLoaded] = useState(false);
-  const [loadFailed, setLoadFailed] = useState(false);
+  const loadDocuments = useCallback(
+    async () => (await api.get<Document[]>(`/api/documents/?project_id=${projectId}`)).data,
+    [projectId]
+  );
+  const { data: docs, failed: loadFailed, reload: fetchDocs } = useLoad(loadDocuments);
   const [docTitle, setDocTitle] = useState("");
   const [docContent, setDocContent] = useState("");
   const [isAddingDoc, setIsAddingDoc] = useState(false);
@@ -34,23 +37,6 @@ export default function MarkdownSpecs({ projectId, canDelete }: MarkdownSpecsPro
   const [editDocContent, setEditDocContent] = useState("");
   const [isEditDocLoading, setIsEditDocLoading] = useState(false);
   const [editDocTab, setEditDocTab] = useState<"edit" | "preview">("edit");
-
-  const fetchDocs = useCallback(async () => {
-    if (!projectId) return;
-    try {
-      const res = await api.get<Document[]>(`/api/documents/?project_id=${projectId}`);
-      setDocs(res.data);
-      setIsLoaded(true);
-      setLoadFailed(false);
-    } catch (err) {
-      console.error("Failed to fetch document list", err);
-      setLoadFailed(true);
-    }
-  }, [projectId]);
-
-  useEffect(() => {
-    fetchDocs();
-  }, [fetchDocs]);
 
   const handleCreateDoc = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -206,7 +192,7 @@ export default function MarkdownSpecs({ projectId, canDelete }: MarkdownSpecsPro
 
       {loadFailed && <LoadError message="Could not load the documents." onRetry={fetchDocs} />}
 
-      {!isLoaded ? (
+      {!docs ? (
         !loadFailed && <p className="text-sm text-gray-500">Loading documents...</p>
       ) : docs.length === 0 ? (
         <div className="bg-white border border-gray-200 rounded-xl p-10 text-center text-gray-400 text-sm">

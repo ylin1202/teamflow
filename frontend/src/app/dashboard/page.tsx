@@ -1,10 +1,13 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { useOrgStore } from "@/store/useOrgStore";
 import api from "@/lib/api";
+import { apiErrorMessage } from "@/lib/errors";
+import { loadUsage } from "@/lib/usage";
+import { useLoad } from "@/hooks/useLoad";
 import LoadError from "@/components/LoadError";
 
 interface Project {
@@ -14,23 +17,30 @@ interface Project {
   created_at: string;
 }
 
-interface OrgProjectUsage {
-  plan: string;
-  current_projects: number;
-  max_projects: number;
+async function loadProjects() {
+  return (await api.get<Project[]>("/api/projects/")).data;
 }
 
 export default function DashboardPage() {
   const router = useRouter();
   const { currentOrg } = useOrgStore();
 
-  const [projects, setProjects] = useState<Project[]>([]);
-  const [usage, setUsage] = useState<OrgProjectUsage | null>(null);
+  // Loaded separately: the projects are still shown if only the quota fails
+  const { data: projects, failed: projectsFailed, isLoading: projectsLoading, reload: reloadProjects } = useLoad(loadProjects);
+  const { data: usage, failed: usageFailed, isLoading: usageLoading, reload: reloadUsage } = useLoad(loadUsage);
+  const isFetching = projectsLoading || usageLoading;
+  const loadError = projectsFailed
+    ? "Could not load the projects."
+    : usageFailed
+    ? "Could not load the project quota."
+    : "";
+  const fetchData = () => {
+    reloadProjects();
+    reloadUsage();
+  };
+
   const [projectName, setProjectName] = useState("");
   const [projectDesc, setProjectDesc] = useState("");
-  const [isFetching, setIsFetching] = useState(true);
-  const [loadError, setLoadError] = useState("");
-  const [isLoaded, setIsLoaded] = useState(false);
   const [isCreating, setIsCreating] = useState(false);
 
   // Edit Modal state
@@ -41,32 +51,6 @@ export default function DashboardPage() {
 
   // Only OWNER or ADMIN can edit or delete projects
   const canManageProjects = currentOrg?.role === "OWNER" || currentOrg?.role === "ADMIN";
-
-  // Fetch project list and usage quota concurrently
-  const fetchData = useCallback(async () => {
-    setIsFetching(true);
-    try {
-      const [projectsRes, usageRes] = await Promise.all([
-        api.get<Project[]>("/api/projects/"),
-        // The projects are still shown if only the quota fails
-        api.get<OrgProjectUsage>("/api/billing/project-usage/").catch(() => null),
-      ]);
-
-      setProjects(projectsRes.data);
-      setIsLoaded(true);
-      if (usageRes) setUsage(usageRes.data);
-      setLoadError(usageRes ? "" : "Could not load the project quota.");
-    } catch (err) {
-      console.error("Failed to fetch dashboard data", err);
-      setLoadError("Could not load the projects.");
-    } finally {
-      setIsFetching(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    fetchData();
-  }, [fetchData]);
 
   // Determine if project limit has been reached
   const isLimitReached = usage ? usage.current_projects >= usage.max_projects : false;
@@ -85,10 +69,9 @@ export default function DashboardPage() {
       setProjectName("");
       setProjectDesc("");
       fetchData();
-    } catch (err: any) {
+    } catch (err) {
       console.error("Failed to create project", err);
-      const msg = err.response?.data?.detail || "Failed to create project";
-      alert(msg);
+      alert(apiErrorMessage(err, "Failed to create project"));
     } finally {
       setIsCreating(false);
     }
@@ -131,10 +114,9 @@ export default function DashboardPage() {
     try {
       await api.delete(`/api/projects/${projectId}/`);
       fetchData();
-    } catch (err: any) {
+    } catch (err) {
       console.error("Failed to delete project", err);
-      const msg = err.response?.data?.detail || "Failed to delete project. Only Admin/Owner can delete projects.";
-      alert(msg);
+      alert(apiErrorMessage(err, "Failed to delete project. Only Admin/Owner can delete projects."));
     }
   };
 
@@ -233,7 +215,7 @@ export default function DashboardPage() {
 
           {isFetching ? (
             <p className="text-sm text-gray-500">Loading projects...</p>
-          ) : !isLoaded ? null : projects.length === 0 ? (
+          ) : !projects ? null : projects.length === 0 ? (
             <p className="text-sm text-gray-400">No projects found for this workspace.</p>
           ) : (
             <div className="divide-y divide-gray-100 border rounded-lg overflow-hidden bg-white shadow-sm">
