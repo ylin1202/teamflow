@@ -1,6 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
+import remarkGfm from "remark-gfm";
 
 const ReactMarkdown = dynamic(() => import("react-markdown"), { ssr: false });
 
@@ -53,7 +54,7 @@ const markdownComponents = {
   ),
   table: ({ ...props }: any) => (
     <div className="overflow-x-auto my-3 border border-gray-200 rounded-lg">
-      <table className="w-full text-left text-xs border-collapse divide-y divide-gray-200" {...props} />
+      <table className="w-full text-left text-xs border-collapse [&_tbody_tr:last-child_td]:border-b-0 [&_tbody_tr:nth-child(even)]:bg-gray-50/50" {...props} />
     </div>
   ),
   th: ({ ...props }: any) => (
@@ -70,5 +71,5 @@ interface MarkdownRendererProps {
 }
 
 export default function MarkdownRenderer({ content }: MarkdownRendererProps) {
-  return <ReactMarkdown components={markdownComponents}>{content}</ReactMarkdown>;
+  return <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>{content}</ReactMarkdown>;
 }
