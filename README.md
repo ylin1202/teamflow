@@ -217,7 +217,7 @@ To defend against race conditions caused by payment gateway retries and transien
 ## Repository Structure
 
 ```
-├── .github/workflows/ci.yml              # Backend tests and frontend type check
+├── .github/workflows/ci.yml              # Backend tests, frontend lint, types and build
 ├── backend/                              # Django backend (API, worker and relay)
 │   ├── config/                           # Project configuration module
 │   │   ├── __init__.py
@@ -293,13 +293,16 @@ To defend against race conditions caused by payment gateway retries and transien
 │   │   │   ├── OrgSwitcher.tsx           # Live workspace switcher
 │   │   │   ├── Providers.tsx             # Global session & state provider
 │   │   │   └── Sidebar.tsx               # Sidebar navigation
+│   │   ├── hooks/
+│   │   │   └── useLoad.ts                # Loads data with error state and retry
 │   │   ├── lib/
-│   │   │   └── api.ts                    # Axios interceptors (injects X-Organization-ID)
+│   │   │   ├── api.ts                    # Axios interceptors (injects X-Organization-ID)
+│   │   │   ├── errors.ts                 # Error messages of the API
+│   │   │   └── usage.ts                  # Plan and project usage request
 │   │   ├── store/
 │   │   │   └── useOrgStore.ts            # Zustand tenant state store
 │   │   ├── types/                        # TypeScript type declarations
-│   │   │   ├── next-auth.d.ts            # NextAuth session extension types
-│   │   │   └── react-markdown.d.ts       # Markdown module types
+│   │   │   └── next-auth.d.ts            # NextAuth session extension types
 │   │   └── middleware.ts                 # Route guard middleware
 │   ├── .dockerignore                     # Frontend Docker ignore file
 │   ├── .env.example                      # Template for frontend/.env.local
@@ -361,7 +364,7 @@ docker compose -f docker-compose.test.yml run --rm tests
 docker compose -f docker-compose.test.yml down
 ```
 
-[GitHub Actions](.github/workflows/ci.yml) runs the same command and the frontend type check on every pull request and on every push to `master`. It needs no secrets.
+[GitHub Actions](.github/workflows/ci.yml) runs the same command and the frontend lint, type check and production build on every pull request and on every push to `master`. It needs no secrets.
 
 **Access service endpoints**
 
