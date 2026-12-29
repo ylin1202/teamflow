@@ -37,12 +37,12 @@ def checkout_event(event_id, org, **session):
     }
 
 
-def post_webhook(event):
-    """Send an event signed with the configured secret, as Stripe would."""
+def post_webhook(event, secret=None):
+    """Send an event signed as Stripe would, with the configured secret by default."""
     body = json.dumps(event)
     timestamp = int(time.time())
     signature = hmac.new(
-        settings.STRIPE_WEBHOOK_SECRET.encode(), f"{timestamp}.{body}".encode(), hashlib.sha256
+        (secret or settings.STRIPE_WEBHOOK_SECRET).encode(), f"{timestamp}.{body}".encode(), hashlib.sha256
     ).hexdigest()
     return Client(raise_request_exception=False).post(
         "/webhooks/stripe/",

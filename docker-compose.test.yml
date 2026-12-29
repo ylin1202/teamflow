@@ -30,6 +30,7 @@ services:
       - ./backend:/app
     environment:
       DEBUG: "False"
+      SECRET_KEY: test-only
       MYSQL_HOST: db
       MYSQL_DATABASE: teamflow
       MYSQL_USER: root

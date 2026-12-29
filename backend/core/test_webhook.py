@@ -4,7 +4,7 @@ import stripe
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import connection
-from django.test import TransactionTestCase
+from django.test import Client, TransactionTestCase, override_settings
 from rest_framework.test import APIClient
 
 from core.models import Organization, OrganizationMember, OutboxTask, StripeEventLog, Subscription
@@ -123,6 +123,28 @@ class LockTests(WebhookTestCase):
         self.list_line_items.side_effect = lookup
         post_webhook(event)
         self.assertEqual(self.log().status, "processed")
+
+
+class SignatureTests(WebhookTestCase):
+    def assert_rejected(self, response, minimum=400):
+        self.assertGreaterEqual(response.status_code, minimum)
+        self.assertFalse(StripeEventLog.objects.exists())
+        self.assertEqual(self.plan(), "FREE")
+
+    def test_forged_events_are_rejected_even_in_debug(self):
+        event = checkout_event("evt_1", self.org)
+        for debug in (True, False):
+            with self.subTest(debug=debug), override_settings(DEBUG=debug):
+                self.assert_rejected(post_webhook(event, secret="whsec_wrong"))
+                self.assert_rejected(
+                    Client().post("/webhooks/stripe/", data=event, content_type="application/json")
+                )
+
+    @override_settings(STRIPE_WEBHOOK_SECRET="", DEBUG=True)
+    def test_nothing_is_accepted_without_a_configured_secret(self):
+        event = checkout_event("evt_1", self.org)
+        # 5xx: the event may be genuine, so Stripe should send it again once this is fixed.
+        self.assert_rejected(post_webhook(event, secret="whsec_any"), minimum=500)
 
 
 class CheckoutCompletedTests(WebhookTestCase):

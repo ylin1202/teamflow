@@ -1,4 +1,3 @@
-import json
 import stripe
 import logging
 
@@ -35,29 +34,19 @@ def stripe_webhook_view(request):
     """
     payload = request.body
     sig_header = request.META.get("HTTP_STRIPE_SIGNATURE")
-    endpoint_secret = getattr(settings, "STRIPE_WEBHOOK_SECRET", None)
+    endpoint_secret = settings.STRIPE_WEBHOOK_SECRET
 
-    event = None
+    # 1. Signature Verification. There is no fallback, also not in DEBUG: an unsigned
+    # event could grant a paid plan.
+    if not endpoint_secret:
+        logger.error("[Webhook Error] STRIPE_WEBHOOK_SECRET is not configured.")
+        return HttpResponse(status=500)
 
-    # 1. Signature Verification
     try:
-        if endpoint_secret:
-            event = stripe.Webhook.construct_event(payload, sig_header, endpoint_secret)
-        else:
-            event = json.loads(payload)
-            logger.warning("[Webhook Warning] No STRIPE_WEBHOOK_SECRET found, parsed raw JSON.")
-
-    except ValueError as e:
-        logger.error(f"[Webhook Error] Invalid Payload: {e}")
+        event = stripe.Webhook.construct_event(payload, sig_header, endpoint_secret)
+    except (ValueError, stripe.SignatureVerificationError) as e:
+        logger.error(f"[Webhook Error] Invalid payload or signature: {e}")
         return HttpResponse(status=400)
-
-    except stripe.error.SignatureVerificationError as e:
-        if settings.DEBUG:
-            event = json.loads(payload)
-            logger.warning("[DEBUG Mode] Signature verification failed, falling back to raw JSON for local testing.")
-        else:
-            logger.error(f"[Webhook Error] Signature Verification Failed: {e}")
-            return HttpResponse(status=400)
 
     # 2. Delegate to Service Layer (Handles Redis distributed locks and DB idempotency)
     try:
