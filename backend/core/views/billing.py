@@ -12,7 +12,7 @@ from rest_framework.response import Response
 
 from core.models import Organization, Subscription, Project
 from core.permissions import IsOrganizationMember, IsOrganizationOwner
-from core.services.stripe_service import EventInProgress, StripeWebhookService
+from core.services.stripe_service import PLAN_RANK, EventInProgress, StripeWebhookService
 
 # Project creation limits per subscription plan
 PLAN_PROJECT_LIMITS = {
@@ -86,6 +86,17 @@ class CreateCheckoutSessionView(APIView):
 
         if not isinstance(price_id, str) or price_id not in StripeWebhookService.PRICE_MAP:
             return Response({"detail": "Unknown price_id."}, status=status.HTTP_400_BAD_REQUEST)
+
+        org = Organization.objects.filter(id=org_id).first()
+        if not org:
+            return Response({"detail": "Organization not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        current_plan = org.current_plan
+        if PLAN_RANK[StripeWebhookService.PRICE_MAP[price_id]] <= PLAN_RANK.get(current_plan, 0):
+            return Response(
+                {"detail": f"This workspace already has the {current_plan} plan."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
         try:
             frontend_url = getattr(settings, "FRONTEND_URL", "http://localhost:3000")

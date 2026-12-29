@@ -40,6 +40,9 @@ class OrganizationNotFound(Exception):
     """A paid session matches no organization; the payment must not be dropped."""
 
 
+PLAN_RANK = {"FREE": 0, "PRO": 1, "ENTERPRISE": 2}
+
+
 class StripeWebhookService:
     """
     Handles Stripe Webhook business logic:
@@ -184,6 +187,15 @@ class StripeWebhookService:
 
             # Synchronize Organization plan and Subscription records
             target_plan = cls.PRICE_MAP[price_id]
+            current_plan = org.current_plan
+            if PLAN_RANK[target_plan] < PLAN_RANK.get(current_plan, 0):
+                # Two checkouts were open and the cheaper one was handled last.
+                logger.warning(
+                    f"[Webhook] Paid session {session_id} is for {target_plan}, but Org {org.id} already "
+                    f"has {current_plan}. The plan is kept; the payment may need a refund."
+                )
+                return
+
             if customer_id:
                 org.stripe_customer_id = customer_id
             org.plan = target_plan

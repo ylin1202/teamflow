@@ -73,6 +73,8 @@ Checkout sessions can only be created by an organization Owner. After payment co
 
 An event is acknowledged with 200 only once it is `PROCESSED`. If another worker holds the lock, Stripe gets 409; if the Stripe API fails, the price is unknown or no organization matches the payment, the event is marked `FAILED` and Stripe gets 500. Stripe then delivers the event again. Events without a valid Stripe signature are always rejected, also in `DEBUG`.
 
+Checkout only sells a higher plan than the current one. If two checkouts were open and the cheaper payment is handled last, the higher plan is kept and a warning is logged, because that payment may need a refund.
+
 ```
          Stripe Event Trigger (e.g. checkout.session.completed)
                                 │
