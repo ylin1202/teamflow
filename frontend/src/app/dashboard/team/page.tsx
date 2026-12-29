@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import { useOrgStore } from "@/store/useOrgStore";
 import api from "@/lib/api";
+import LoadError from "@/components/LoadError";
 
 interface Member {
   id: string;
@@ -43,43 +44,44 @@ export default function TeamPage() {
 
   const [email, setEmail] = useState("");
   const [role, setRole] = useState("MEMBER");
-  const [isLoading, setIsLoading] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  const [isLoaded, setIsLoaded] = useState(false);
   const [isSending, setIsSending] = useState(false);
 
   // Only OWNER or ADMIN can send invitations, revoke invitations, and update member permissions
   const canManageTeam = currentOrg?.role === "OWNER" || currentOrg?.role === "ADMIN";
 
   const fetchTeamData = useCallback(async () => {
-    if (!currentOrg) return;
     setIsLoading(true);
     try {
       const [membersRes, invitesRes, quotaRes] = await Promise.all([
         api.get<Member[]>("/api/org-members/"),
         api.get<Invitation[]>("/api/invitations/"),
-        api.get<OrgQuotaUsage>("/api/billing/project-usage/", {
-          headers: { "X-Organization-ID": currentOrg.id },
-        }).catch(() => null), // Gracefully handle failure
+        // The members are still shown if only the plan fails
+        api.get<OrgQuotaUsage>("/api/billing/project-usage/").catch(() => null),
       ]);
 
       setMembers(membersRes.data);
       setInvitations(invitesRes.data.filter((inv) => !inv.is_accepted));
+      setIsLoaded(true);
       if (quotaRes) setQuota(quotaRes.data);
+      setLoadError(quotaRes ? "" : "Could not load the plan and its member limit.");
     } catch (err) {
       console.error("Failed to fetch team data", err);
+      setLoadError("Could not load the team.");
     } finally {
       setIsLoading(false);
     }
-  }, [currentOrg]);
+  }, []);
 
   useEffect(() => {
-    if (currentOrg) {
-      fetchTeamData();
-    }
-  }, [currentOrg, fetchTeamData]);
+    fetchTeamData();
+  }, [fetchTeamData]);
 
   // Member quota calculations
-  const currentPlan = quota?.plan?.toUpperCase() || currentOrg?.plan?.toUpperCase() || "FREE";
-  const memberLimit = PLAN_MEMBER_LIMITS[currentPlan] ?? null; // null indicates unlimited
+  const currentPlan = quota?.plan?.toUpperCase();
+  const memberLimit = currentPlan ? PLAN_MEMBER_LIMITS[currentPlan] ?? null : null; // null indicates unlimited
   const activeCount = members.length;
   const pendingCount = invitations.length;
   const totalOccupied = activeCount + pendingCount;
@@ -156,15 +158,17 @@ export default function TeamPage() {
         </div>
 
         {/* Team usage badge */}
-        <div className="bg-white border rounded-xl px-4 py-2 text-xs font-medium shadow-sm flex items-center gap-3 w-fit">
+        {isLoaded && currentPlan && <div className="bg-white border rounded-xl px-4 py-2 text-xs font-medium shadow-sm flex items-center gap-3 w-fit">
           <span className="text-gray-500">Plan: <strong className="text-blue-600 uppercase">{currentPlan}</strong></span>
           <span className="text-gray-300">|</span>
           <span className="text-gray-700">
             Occupied: <strong className="text-gray-900">{totalOccupied}</strong>
             {memberLimit !== null ? ` / ${memberLimit} Members` : " (Unlimited)"}
           </span>
-        </div>
+        </div>}
       </div>
+
+      {loadError && !isLoading && <LoadError message={loadError} onRetry={fetchTeamData} />}
 
       {/* Quota limit warning banner */}
       {canManageTeam && isLimitReached && (
@@ -224,12 +228,12 @@ export default function TeamPage() {
       <div className="rounded-xl border border-gray-200 bg-white p-6 shadow-sm space-y-4">
         <div className="flex items-center justify-between border-b pb-3">
           <h2 className="text-lg font-semibold text-gray-800">Pending Invitations</h2>
-          <span className="text-xs font-medium text-gray-400">Total: {invitations.length}</span>
+          <span className="text-xs font-medium text-gray-400">Total: {isLoaded ? invitations.length : "–"}</span>
         </div>
 
         {isLoading ? (
           <p className="text-sm text-gray-500">Loading invitations...</p>
-        ) : invitations.length === 0 ? (
+        ) : !isLoaded ? null : invitations.length === 0 ? (
           <p className="text-sm text-gray-400 py-2">No pending invitations.</p>
         ) : (
           <div className="divide-y divide-gray-100 border rounded-lg overflow-hidden">
@@ -263,12 +267,12 @@ export default function TeamPage() {
       <div className="rounded-xl border border-gray-200 bg-white p-6 shadow-sm space-y-4">
         <div className="flex items-center justify-between border-b pb-3">
           <h2 className="text-lg font-semibold text-gray-800">Active Members</h2>
-          <span className="text-xs font-medium text-gray-400">Total: {members.length}</span>
+          <span className="text-xs font-medium text-gray-400">Total: {isLoaded ? members.length : "–"}</span>
         </div>
 
         {isLoading ? (
           <p className="text-sm text-gray-500">Loading members...</p>
-        ) : (
+        ) : !isLoaded ? null : (
           <div className="divide-y divide-gray-100 border rounded-lg overflow-hidden">
             {members.map((member) => {
               const displayEmail = member.user_email || member.email || "Unknown User";

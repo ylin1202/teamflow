@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback } from "react";
 import api from "@/lib/api";
 import { Plus, CheckCircle2, Clock, ListTodo, Trash2, FileText, Edit2, X, Eye, GripVertical } from "lucide-react";
+import LoadError from "@/components/LoadError";
 import MarkdownRenderer from "./MarkdownRenderer";
 
 export interface Task {
@@ -40,6 +41,8 @@ interface KanbanBoardProps {
 
 export default function KanbanBoard({ projectId, canDelete }: KanbanBoardProps) {
   const [tasks, setTasks] = useState<Task[]>([]);
+  const [isLoaded, setIsLoaded] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [taskTitle, setTaskTitle] = useState("");
   const [taskDesc, setTaskDesc] = useState("");
   const [isAddingTask, setIsAddingTask] = useState(false);
@@ -64,8 +67,11 @@ export default function KanbanBoard({ projectId, canDelete }: KanbanBoardProps) 
     try {
       const res = await api.get<Task[]>(`/api/tasks/?project_id=${projectId}`);
       setTasks(res.data);
+      setIsLoaded(true);
+      setLoadFailed(false);
     } catch (err) {
       console.error("Failed to fetch task list", err);
+      setLoadFailed(true);
     }
   }, [projectId]);
 
@@ -352,8 +358,11 @@ export default function KanbanBoard({ projectId, canDelete }: KanbanBoardProps) 
         </div>
       )}
 
+      {loadFailed && <LoadError message="Could not load the tasks." onRetry={fetchTasks} />}
+      {!isLoaded && !loadFailed && <p className="text-sm text-gray-500">Loading tasks...</p>}
+
       {/* Kanban Board Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+      {isLoaded && <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
         <div data-column="todo" className={`bg-gray-50 p-4 rounded-xl space-y-3 border border-gray-200 ${drag?.over === "todo" ? "ring-2 ring-blue-400" : ""}`}>
           <div className="flex items-center justify-between font-semibold text-gray-700 pb-2 border-b border-gray-200 text-sm">
             <span className="flex items-center gap-2"><ListTodo className="w-4 h-4 text-gray-500" /> To Do</span>
@@ -383,7 +392,7 @@ export default function KanbanBoard({ projectId, canDelete }: KanbanBoardProps) 
             {tasks.filter((t) => t.status === "done").map(renderTaskCard)}
           </div>
         </div>
-      </div>
+      </div>}
 
       {/* Task Edit Modal */}
       {editingTask && (

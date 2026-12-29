@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import { useOrgStore } from "@/store/useOrgStore";
 import api from "@/lib/api";
+import LoadError from "@/components/LoadError";
 
 interface OrgProjectUsage {
   plan: string;
@@ -60,6 +61,7 @@ function BillingContent() {
   const { currentOrg, fetchOrganizations } = useOrgStore();
   const searchParams = useSearchParams();
   const [usage, setUsage] = useState<OrgProjectUsage | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [loadingPriceId, setLoadingPriceId] = useState<string | null>(null);
 
   // 1. Fetch current organization's project usage count and plan details
@@ -71,8 +73,10 @@ function BillingContent() {
       };
       const res = await api.get<OrgProjectUsage>("/api/billing/project-usage/", config);
       setUsage(res.data);
+      setLoadFailed(false);
     } catch (err) {
       console.error("Failed to fetch project quota status", err);
+      setLoadFailed(true);
     }
   }, [currentOrg?.id, currentOrg?.role]);
 
@@ -143,14 +147,22 @@ function BillingContent() {
     }
   };
 
-  // Critical resolution: Prioritize latest plan returned by usage API, fallback to currentOrg.plan
-  const currentPlanKey = usage?.plan?.toUpperCase() || currentOrg?.plan?.toUpperCase() || "FREE";
+  // Never guess the plan: a paid workspace must not be offered its own plan again.
+  if (!usage) {
+    return loadFailed ? (
+      <LoadError message="Could not load your plan." onRetry={fetchUsage} />
+    ) : (
+      <p className="text-sm text-gray-500">Loading billing details...</p>
+    );
+  }
+
+  const currentPlanKey = usage.plan.toUpperCase();
   
   // Get current plan tier level (FREE=1, PRO=2, ENTERPRISE=3)
   const currentLevel = PLANS.find((p) => p.key === currentPlanKey)?.level || 1;
 
-  const currentUsed = usage?.current_projects ?? 0;
-  const currentLimit = usage?.max_projects ?? (currentPlanKey === "PRO" ? 25 : currentPlanKey === "ENTERPRISE" ? 150 : 5);
+  const currentUsed = usage.current_projects;
+  const currentLimit = usage.max_projects;
   const usedPercentage = Math.min(100, Math.round((currentUsed / currentLimit) * 100));
 
   const progressBarColor =
@@ -168,6 +180,8 @@ function BillingContent() {
           Manage your workspace plan and project quota limits.
         </p>
       </div>
+
+      {loadFailed && <LoadError message="Could not refresh your plan." onRetry={fetchUsage} />}
 
       {/* Current project usage card */}
       <div className="rounded-xl border border-gray-200 bg-white p-6 shadow-sm flex flex-col justify-between gap-6">

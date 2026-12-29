@@ -1,8 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect, useCallback } from "react";
+import { isAxiosError } from "axios";
 import { useParams, useRouter } from "next/navigation";
 import { useOrgStore } from "@/store/useOrgStore";
+import api from "@/lib/api";
+import LoadError from "@/components/LoadError";
 import { ArrowLeft, Kanban, FileCode2 } from "lucide-react";
 import KanbanBoard from "./components/KanbanBoard";
 import MarkdownSpecs from "./components/MarkdownSpecs";
@@ -14,6 +17,27 @@ export default function ProjectDetailPage() {
   const projectId = params.id as string;
 
   const [activeTab, setActiveTab] = useState<"kanban" | "docs">("kanban");
+  const [project, setProject] = useState<"loading" | "ready" | "missing" | "error">("loading");
+
+  // The task and document lists of an unknown project are just empty, so check it first.
+  const fetchProject = useCallback(async () => {
+    try {
+      await api.get(`/api/projects/${projectId}/`);
+      setProject("ready");
+    } catch (err) {
+      if (isAxiosError(err) && err.response?.status === 404) {
+        setProject("missing");
+      } else {
+        console.error("Failed to fetch project", err);
+        setProject("error");
+      }
+    }
+  }, [projectId]);
+
+  useEffect(() => {
+    fetchProject();
+  }, [fetchProject]);
+
   const canDelete = currentOrg?.role === "OWNER" || currentOrg?.role === "ADMIN";
 
   return (
@@ -57,7 +81,15 @@ export default function ProjectDetailPage() {
         </div>
       </div>
 
-      {activeTab === "kanban" ? (
+      {project === "loading" ? (
+        <p className="text-sm text-gray-500">Loading project...</p>
+      ) : project === "error" ? (
+        <LoadError message="Could not load this project." onRetry={fetchProject} />
+      ) : project === "missing" ? (
+        <div className="bg-white border border-gray-200 rounded-xl p-10 text-center text-gray-500 text-sm">
+          This project is not in the workspace &quot;{currentOrg?.name}&quot;. Choose another workspace above, or go back to the dashboard.
+        </div>
+      ) : activeTab === "kanban" ? (
         <KanbanBoard projectId={projectId} canDelete={canDelete} />
       ) : (
         <MarkdownSpecs projectId={projectId} canDelete={canDelete} />

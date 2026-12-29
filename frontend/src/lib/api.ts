@@ -11,6 +11,10 @@ const api = axios.create({
 
 api.interceptors.request.use(
   async (config) => {
+    // Read before waiting for the session: a switch in the meantime must not send
+    // this request to the other workspace.
+    const currentOrg = useOrgStore.getState().currentOrg;
+
     // 1. Retrieve NextAuth Session Token
     // Note: Fetch session on client-side to minimize unnecessary API blocking
     if (typeof window !== "undefined") {
@@ -20,8 +24,7 @@ api.interceptors.request.use(
       }
     }
 
-    // 2. Dynamically retrieve currently selected Organization ID from Zustand store
-    const currentOrg = useOrgStore.getState().currentOrg;
+    // 2. Send the Organization ID that was selected when the request was made
     if (currentOrg?.id) {
       config.headers["X-Organization-ID"] = currentOrg.id;
     }

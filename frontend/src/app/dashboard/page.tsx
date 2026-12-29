@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { useOrgStore } from "@/store/useOrgStore";
 import api from "@/lib/api";
+import LoadError from "@/components/LoadError";
 
 interface Project {
   id: string;
@@ -27,7 +28,9 @@ export default function DashboardPage() {
   const [usage, setUsage] = useState<OrgProjectUsage | null>(null);
   const [projectName, setProjectName] = useState("");
   const [projectDesc, setProjectDesc] = useState("");
-  const [isFetching, setIsFetching] = useState(false);
+  const [isFetching, setIsFetching] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  const [isLoaded, setIsLoaded] = useState(false);
   const [isCreating, setIsCreating] = useState(false);
 
   // Edit Modal state
@@ -41,30 +44,29 @@ export default function DashboardPage() {
 
   // Fetch project list and usage quota concurrently
   const fetchData = useCallback(async () => {
-    if (!currentOrg) return;
     setIsFetching(true);
     try {
       const [projectsRes, usageRes] = await Promise.all([
         api.get<Project[]>("/api/projects/"),
-        api.get<OrgProjectUsage>("/api/billing/project-usage/", {
-          headers: { "X-Organization-ID": currentOrg.id },
-        }).catch(() => null), // Graceful degradation fallback
+        // The projects are still shown if only the quota fails
+        api.get<OrgProjectUsage>("/api/billing/project-usage/").catch(() => null),
       ]);
 
       setProjects(projectsRes.data);
+      setIsLoaded(true);
       if (usageRes) setUsage(usageRes.data);
+      setLoadError(usageRes ? "" : "Could not load the project quota.");
     } catch (err) {
       console.error("Failed to fetch dashboard data", err);
+      setLoadError("Could not load the projects.");
     } finally {
       setIsFetching(false);
     }
-  }, [currentOrg]);
+  }, []);
 
   useEffect(() => {
-    if (currentOrg) {
-      fetchData();
-    }
-  }, [currentOrg, fetchData]);
+    fetchData();
+  }, [fetchData]);
 
   // Determine if project limit has been reached
   const isLimitReached = usage ? usage.current_projects >= usage.max_projects : false;
@@ -226,10 +228,12 @@ export default function DashboardPage() {
           </button>
         </form>
 
-        <div className="pt-2">
+        <div className="pt-2 space-y-3">
+          {loadError && !isFetching && <LoadError message={loadError} onRetry={fetchData} />}
+
           {isFetching ? (
             <p className="text-sm text-gray-500">Loading projects...</p>
-          ) : projects.length === 0 ? (
+          ) : !isLoaded ? null : projects.length === 0 ? (
             <p className="text-sm text-gray-400">No projects found for this workspace.</p>
           ) : (
             <div className="divide-y divide-gray-100 border rounded-lg overflow-hidden bg-white shadow-sm">
