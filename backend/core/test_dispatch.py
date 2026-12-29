@@ -4,6 +4,7 @@ Publishing is not mocked: the outbox relay sends to Celery's in-memory broker, t
 message is read back from the queue, and the task is then run with exactly the
 arguments it was sent.
 """
+from datetime import timedelta
 from unittest.mock import patch
 
 from celery import current_app
@@ -12,11 +13,12 @@ from django.contrib.auth import get_user_model
 from django.core import mail
 from django.core.management import call_command
 from django.test import SimpleTestCase, TransactionTestCase
+from django.utils import timezone
 from kombu.exceptions import OperationalError
 from rest_framework.test import APIClient
 
 from core.models import Organization, OrganizationInvitation, OrganizationMember, OutboxTask
-from core.services.outbox import enqueue, publish_next
+from core.services.outbox import enqueue, publish_next, purge_sent
 from core.tasks import send_invitation_email_task
 from core.test_concurrency import run_together
 from core.testing import checkout_event, clear_event_locks, line_items, post_webhook
@@ -169,6 +171,39 @@ class DispatchTests(TransactionTestCase):
             with self.assertRaises(RuntimeError):
                 self.invite("new@example.com")
         self.assertFalse(OrganizationInvitation.objects.exists())
+
+    def add_row(self, sent_days_ago, created_days_ago):
+        row = OutboxTask.objects.create(
+            task_name=send_invitation_email_task.name,
+            kwargs={
+                "email": "p@example.com", "organization_name": "Org", "accept_url": "u",
+                "sender_email": "s", "role": "MEMBER",
+            },
+        )
+        now = timezone.now()
+        OutboxTask.objects.filter(id=row.id).update(
+            created_at=now - timedelta(days=created_days_ago),
+            sent_at=None if sent_days_ago is None else now - timedelta(days=sent_days_ago),
+        )
+        return row.id
+
+    def test_only_tasks_sent_more_than_seven_days_ago_are_deleted(self):
+        self.add_row(sent_days_ago=7.01, created_days_ago=8)
+        kept = {
+            self.add_row(sent_days_ago=6.99, created_days_ago=30),
+            self.add_row(sent_days_ago=None, created_days_ago=30),
+        }
+        self.assertEqual(purge_sent(), 1)
+        self.assertEqual(set(OutboxTask.objects.values_list("id", flat=True)), kept)
+
+    def test_relay_command_purges_but_keeps_unsent_tasks_during_an_outage(self):
+        self.use_broker("amqp://guest:guest@127.0.0.1:1//")
+        self.add_row(sent_days_ago=8, created_days_ago=8)
+        unsent = self.add_row(sent_days_ago=None, created_days_ago=30)
+        with patch("core.management.commands.run_outbox_relay.time.sleep", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                call_command("run_outbox_relay")
+        self.assertEqual(OutboxTask.objects.get().id, unsent)
 
     def test_parallel_relays_publish_each_task_once(self):
         emails = sorted(f"p{i:02}@example.com" for i in range(30))

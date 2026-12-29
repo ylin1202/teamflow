@@ -7,6 +7,7 @@ Celery worker picks it up. While RabbitMQ is down the rows simply wait. Delivery
 at-least-once: a relay that dies after publishing but before saving sent_at publishes
 the same task again, so an email can be sent twice.
 """
+from datetime import timedelta
 from functools import partial
 
 from celery import current_app
@@ -16,6 +17,9 @@ from django.utils import timezone
 
 from core import tasks  # noqa: F401  (registers the tasks published below)
 from core.models import OutboxTask
+
+# The rows contain email addresses and invitation links, so they are not kept for long.
+RETENTION = timedelta(days=7)
 
 
 def enqueue(task, **kwargs):
@@ -46,3 +50,9 @@ def publish_next() -> bool:
         row.sent_at = timezone.now()
         row.save(update_fields=["sent_at", "updated_at"])
     return True
+
+
+def purge_sent() -> int:
+    """Delete tasks that were sent more than RETENTION ago. Unsent tasks are never deleted."""
+    deleted, _ = OutboxTask.objects.filter(sent_at__lt=timezone.now() - RETENTION).delete()
+    return deleted
