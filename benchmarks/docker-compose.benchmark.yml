@@ -1,0 +1,82 @@
+# Used by run.py. Separate project, separate data, and only the API port is published.
+name: teamflow-bench
+
+x-backend: &backend
+  build: ../backend
+  volumes:
+    - ../backend:/app
+    - .:/benchmarks
+  environment: &env
+    DJANGO_SETTINGS_MODULE: bench_settings
+    PYTHONPATH: /app:/benchmarks
+    DEBUG: "True"
+    BENCH_MODE: ${BENCH_MODE:-async}
+    BENCH_GROUP: ${BENCH_GROUP:-smtp}
+    BENCH_DELAY_MS: ${BENCH_DELAY_MS:-300}
+    MYSQL_HOST: db
+    MYSQL_DATABASE: bench
+    MYSQL_USER: root
+    MYSQL_PASSWORD: bench-only
+    REDIS_URL: redis://redis:6379/0
+    RABBITMQ_HOST: rabbitmq
+    RABBITMQ_DEFAULT_USER: bench
+    RABBITMQ_DEFAULT_PASS: bench-only
+  depends_on:
+    db: {condition: service_healthy}
+    redis: {condition: service_started}
+    rabbitmq: {condition: service_healthy}
+    smtp: {condition: service_started}
+
+services:
+  db:
+    image: mysql:8.0
+    environment:
+      MYSQL_DATABASE: bench
+      MYSQL_ROOT_PASSWORD: bench-only
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-pbench-only"]
+      interval: 2s
+      retries: 60
+
+  redis:
+    image: redis:7-alpine
+
+  rabbitmq:
+    image: rabbitmq:3-management
+    environment:
+      RABBITMQ_DEFAULT_USER: bench
+      RABBITMQ_DEFAULT_PASS: bench-only
+      RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS: -rabbit collect_statistics_interval 1000
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 3s
+      timeout: 10s
+      retries: 40
+
+  smtp:
+    image: python:3.11-slim
+    command: python /benchmarks/smtp_server.py
+    volumes:
+      - .:/benchmarks:ro
+    environment:
+      BENCH_DELAY_MS: ${BENCH_DELAY_MS:-300}
+
+  # Same commands as the services in the main docker-compose.yml
+  web:
+    <<: *backend
+    command: python manage.py runserver 0.0.0.0:8000
+    ports:
+      - "127.0.0.1:18000:8000"
+
+  worker:
+    <<: *backend
+    command: celery -A config worker -l info
+
+  relay:
+    <<: *backend
+    command: python manage.py run_outbox_relay
+    profiles: [outbox]
+
+  tools:
+    <<: *backend
+    profiles: [tools]
