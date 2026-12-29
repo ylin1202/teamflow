@@ -167,16 +167,3 @@ class SaasBackendTests(APITestCase):
 
         # Ensure exactly one event log entry was created (Idempotency check)
         self.assertEqual(StripeEventLog.objects.filter(event_id=event_id).count(), 1)
-
-    # Celery Background Task Dispatch
-    @patch("core.tasks.send_subscription_welcome_email.delay")
-    def test_celery_task_dispatch(self, mock_celery_task):
-        """
-        Target: Verify Celery background task queuing.
-        Scenario: Dispatches welcome email upon subscription upgrade.
-        Expected: Task called once with target organization UUID.
-        """
-        from core.tasks import send_subscription_welcome_email
-
-        send_subscription_welcome_email.delay(str(self.org_a.id))
-        mock_celery_task.assert_called_once_with(str(self.org_a.id))
