@@ -71,7 +71,7 @@ This project is a full-stack, multi-tenant team collaboration and project manage
 
 Checkout sessions can only be created by an organization Owner. After payment completes, the backend verifies the signature via the Stripe webhook secret, then uses a Redis distributed lock combined with the `StripeEventLog` table to guarantee event idempotency, preventing duplicate plan upgrades or task dispatches. Notifications are finally sent asynchronously via Celery.
 
-An event is acknowledged with 200 only once it is `PROCESSED`. If another worker holds the lock, Stripe gets 409; if the Stripe API fails or the price is unknown, the event is marked `FAILED` and Stripe gets 500. Stripe then delivers the event again.
+An event is acknowledged with 200 only once it is `PROCESSED`. If another worker holds the lock, Stripe gets 409; if the Stripe API fails, the price is unknown or no organization matches the payment, the event is marked `FAILED` and Stripe gets 500. Stripe then delivers the event again. Events without a valid Stripe signature are always rejected, also in `DEBUG`.
 
 ```
          Stripe Event Trigger (e.g. checkout.session.completed)
@@ -113,23 +113,34 @@ For high-latency third-party I/O (such as SMTP handshakes and email delivery), t
 
 ### Measured results
 
-[`benchmarks/run.py`](benchmarks/run.py) runs [`stress_test.js`](benchmarks/stress_test.js) with k6: 30 virtual users posting to `/api/invitations/` for 20 seconds, 3 runs per row. Sync and async differ only in whether the email is sent inside the request or by a Celery worker. Values are medians of the 3 runs, and no request failed. The conditions and limits are described in [`benchmarks/README.md`](benchmarks/README.md).
+All numbers come from [`stress_test.js`](benchmarks/stress_test.js): 30 k6 virtual users posting to `/api/invitations/` for 20 seconds, on one Apple M3 Max with Docker Desktop. The web server is Django's development server, `runserver`, so they do not predict production capacity. Values are medians, and no request failed. Conditions, every single run and the limits are in [`benchmarks/README.md`](benchmarks/README.md).
 
-**Simulated delay of 800 ms.** The email is replaced by a `sleep`; this is **not real SMTP**.
+**Original code, simulated delay of 800 ms.** Commit `1495a74`, 5 runs each. Sync is that commit plus `time.sleep(0.8)` in the request; this is **not real SMTP**. Script: [`run_original.py`](benchmarks/run_original.py), raw data: [`original-1495a74`](benchmarks/results/original-1495a74).
+
+| Version | Average | P95 | Throughput | P95 vs. sync | Throughput vs. sync |
+|---|---:|---:|---:|---:|---:|
+| Sync (`1495a74` + sleep) | 853.59 ms | 880.16 ms | 33.04 req/s | | |
+| Async (`1495a74`) | 74.85 ms | 107.24 ms | 239.18 req/s | -87.8% | 7.2x |
+
+Later commits check more on every invitation and are slower. In the same session `b3b33a7` reached 208.02 req/s; 5.8% of the throughput is the price of locking the Organization row, which keeps concurrent invitations within the member limit.
+
+The next two groups compare later commits, 3 runs each, with [`run.py`](benchmarks/run.py). Here the worker also waits for the delay on every email, so do not compare them directly with the table above.
+
+**Later commits, simulated delay of 800 ms.** The email is replaced by a `sleep`; this is **not real SMTP**.
 
 | Version | Average | P95 | Throughput | P95 vs. sync | Throughput vs. sync | Time to clear the queue |
 |---|---:|---:|---:|---:|---:|---:|
-| Sync | 856.04 ms | 859.57 ms | 33.00 req/s | | | |
-| Async, before the outbox | 87.00 ms | 113.57 ms | 217.76 req/s | -86.8% | 6.6x | 236 s |
-| Async, with the outbox (current) | 95.41 ms | 126.97 ms | 204.97 req/s | -85.2% | 6.2x | 222 s |
+| Sync (`b3b33a7`) | 856.04 ms | 859.57 ms | 33.00 req/s | | | |
+| Async, before the outbox (`b3b33a7`) | 87.00 ms | 113.57 ms | 217.76 req/s | -86.8% | 6.6x | 236 s |
+| Async, with the outbox (`977a67b`) | 95.41 ms | 126.97 ms | 204.97 req/s | -85.2% | 6.2x | 222 s |
 
-**Local SMTP test server with a 300 ms delay.** A real SMTP conversation, but not a real mail provider.
+**Later commits, local SMTP test server with a 300 ms delay.** A real SMTP conversation, but not a real mail provider.
 
 | Version | Average | P95 | Throughput | P95 vs. sync | Throughput vs. sync | Time to clear the queue |
 |---|---:|---:|---:|---:|---:|---:|
-| Sync | 336.85 ms | 355.78 ms | 77.16 req/s | | | |
-| Async, before the outbox | 86.55 ms | 113.21 ms | 218.42 req/s | -68.2% | 2.8x | 82 s |
-| Async, with the outbox (current) | 101.86 ms | 138.06 ms | 196.39 req/s | -61.2% | 2.5x | 72 s |
+| Sync (`b3b33a7`) | 336.85 ms | 355.78 ms | 77.16 req/s | | | |
+| Async, before the outbox (`b3b33a7`) | 86.55 ms | 113.21 ms | 218.42 req/s | -68.2% | 2.8x | 82 s |
+| Async, with the outbox (`977a67b`) | 101.86 ms | 138.06 ms | 196.39 req/s | -61.2% | 2.5x | 72 s |
 
 Raw data: [`before-outbox`](benchmarks/results/before-outbox) (commit `b3b33a7`, sync and async) and [`after-outbox`](benchmarks/results/after-outbox) (commit `977a67b`, async only, compared with the sync runs of `b3b33a7`).
 
@@ -137,7 +148,7 @@ The improvement depends mainly on how slow the email is. Async makes the API res
 
 ### Earlier numbers (no raw data)
 
-> The raw output of the table below was not kept, so it cannot be verified. The surviving script and a commented-out `time.sleep(0.8)` suggest that the synchronous version used a simulated 800 ms delay instead of real SMTP.
+> The raw output of the table below was not kept, so it cannot be verified. The surviving script and a commented-out `time.sleep(0.8)` suggest that the synchronous version used a simulated 800 ms delay instead of real SMTP. Repeating those conditions on the original code gave similar, but not identical, results (first table above).
 
 Benchmarked with k6 in the same Docker environment (simulating 30 concurrent virtual users continuously hitting `/api/invitations/` for 20 seconds):
 
@@ -158,6 +169,7 @@ To defend against race conditions caused by payment gateway retries and transien
   * **Redis lock**: While 1 request holds the lock and is still working, the other 49 are refused with 409, so Stripe retries them. Once the event is processed, retries get 200.
   * **Database guarantee**: With the Redis lock disabled for all 50 threads, the event is still applied once.
   * In both cases there is exactly 1 `StripeEventLog` row, 1 plan upgrade and 1 welcome email task.
+* The original code (`1495a74`) also sent only 1 welcome email in each of 10 rounds with 50 threads, but it relied on the Redis lock alone. Details and raw output: [`benchmarks/README.md`](benchmarks/README.md#webhook-with-50-threads-on-the-original-code).
 * The same file covers a lock that expires during processing and workers stopped with `SIGKILL`.
 
 ## Core Engineering Highlights
@@ -170,6 +182,7 @@ To defend against race conditions caused by payment gateway retries and transien
 ### Transactional Outbox (At-Least-Once Email)
 * The invitation API and the webhook write the email task to `saas_outbox_task` in the same transaction as their data. They never contact RabbitMQ, so an outage does not affect them.
 * `manage.py run_outbox_relay` publishes the tasks to RabbitMQ, where Celery picks them up. A task is marked as sent (`sent_at`) only after RabbitMQ confirms the message; otherwise it stays queued and is tried again.
+* Sent tasks are deleted after 7 days, because they contain email addresses and invitation links. Unsent tasks are never deleted.
 * Several relays can run at once: `select_for_update(skip_locked=True)` keeps two of them from taking the same task.
 * Delivery is **at-least-once**, not exactly-once. If a relay dies after publishing but before saving `sent_at`, or a worker dies after sending but before acknowledging, the email is sent twice.
 
@@ -198,7 +211,7 @@ To defend against race conditions caused by payment gateway retries and transien
 │   │   └── wsgi.py                       # WSGI entry point
 │   ├── core/                             # SaaS core business logic
 │   │   ├── management/commands/
-│   │   │   └── run_outbox_relay.py       # Publishes queued tasks to RabbitMQ
+│   │   │   └── run_outbox_relay.py       # Publishes queued tasks, purges sent ones
 │   │   ├── migrations/                   # Database migrations
 │   │   ├── services/                     # Domain service layer
 │   │   │   ├── outbox.py                 # Transactional outbox
@@ -221,6 +234,8 @@ To defend against race conditions caused by payment gateway retries and transien
 │   │   ├── test_concurrency.py           # Webhook and quota races, killed workers
 │   │   ├── test_dispatch.py              # Outbox, RabbitMQ outage, task dispatch
 │   │   ├── test_permissions.py           # RBAC and cross-tenant tests
+│   │   ├── test_retry.py                 # Fixed 60-second email retry
+│   │   ├── test_settings.py              # Safe settings defaults
 │   │   ├── test_webhook.py               # Webhook locking and failure handling
 │   │   ├── testing.py                    # Test helpers
 │   │   └── tests.py                      # Quota and webhook basics
@@ -310,7 +325,7 @@ cp backend/.env.example backend/.env
 cp frontend/.env.example frontend/.env.local
 ```
 
-Replace the `change-me` values. The two Stripe price IDs must also match the ones in `frontend/src/app/dashboard/billing/page.tsx`.
+Replace the `change-me` values. The API does not start without a private `SECRET_KEY` unless `DEBUG=True`. The two Stripe price IDs must also match the ones in `frontend/src/app/dashboard/billing/page.tsx`.
 
 **Start all microservice containers**
 ```
