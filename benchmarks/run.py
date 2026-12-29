@@ -84,7 +84,10 @@ def environment():
         "k6_location": "host",
         "web_server": "manage.py runserver: 1 process, 1 thread per connection, DEBUG=True",
         "celery_worker_containers": 1,
-        "other_containers_running": [line for line in others.splitlines() if not line.startswith("teamflow-bench")],
+        # Without their names, which may belong to unrelated projects
+        "other_containers_running": [
+            line.split(" ", 1)[1] for line in others.splitlines() if not line.startswith("teamflow-bench")
+        ],
     }
 
 

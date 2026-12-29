@@ -123,6 +123,12 @@ docker compose -f docker-compose.test.yml run --rm \
 git worktree remove ../teamflow-original
 ```
 
+## About the commit hashes
+
+After the measurements, the author email of the commits was changed and the names of
+unrelated containers were removed from `environment.json`. That changed the hashes, so
+they were updated in the results and reports. The measured code and all numbers are the same.
+
 ## Limits
 
 - Everything, including k6, runs on one machine and shares its CPUs.

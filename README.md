@@ -113,20 +113,26 @@ For high-latency third-party I/O (such as SMTP handshakes and email delivery), t
 
 ### Measured results
 
-All numbers come from [`stress_test.js`](benchmarks/stress_test.js): 30 k6 virtual users posting to `/api/invitations/` for 20 seconds, on one Apple M3 Max with Docker Desktop. The web server is Django's development server, `runserver`, so they do not predict production capacity. Values are medians, and no request failed. Conditions, every single run and the limits are in [`benchmarks/README.md`](benchmarks/README.md).
+All numbers come from [`stress_test.js`](benchmarks/stress_test.js): 30 k6 virtual users posting to `/api/invitations/` for 20 seconds, on one Apple M3 Max with Docker Desktop. The web server is Django's development server, `runserver`, so they do not predict production capacity. Unless noted otherwise, values are medians and no request failed. Conditions, every single run and the limits are in [`benchmarks/README.md`](benchmarks/README.md).
 
-**Original code, simulated delay of 800 ms.** Commit `1495a74`, 5 runs each. Sync is that commit plus `time.sleep(0.8)` in the request; this is **not real SMTP**. Script: [`run_original.py`](benchmarks/run_original.py), raw data: [`original-1495a74`](benchmarks/results/original-1495a74).
+**Original code, simulated delay of 800 ms.** The first test and its repetition with the same k6 load on commit `1495a74`. In the repetition, sync is that commit plus `time.sleep(0.8)` in the request; this is **not real SMTP**.
 
-| Version | Average | P95 | Throughput | P95 vs. sync | Throughput vs. sync |
-|---|---:|---:|---:|---:|---:|
-| Sync (`1495a74` + sleep) | 853.59 ms | 880.16 ms | 33.04 req/s | | |
-| Async (`1495a74`) | 74.85 ms | 107.24 ms | 239.18 req/s | -87.8% | 7.2x |
+| Metric | First test: sync | First test: async | Change | Repeated: sync | Repeated: async | Change |
+|---|---:|---:|---:|---:|---:|---:|
+| Average latency | 836.73 ms | 73.20 ms | -91.3% | 853.59 ms | 74.85 ms | -91.2% |
+| **P95 latency** | 856.99 ms | 111.20 ms | **-87.0%** | 880.16 ms | 107.24 ms | **-87.8%** |
+| **Throughput** | 33.06 req/s | 242.43 req/s | **7.33x** | 33.04 req/s | 239.18 req/s | **7.24x** |
+| Requests in 20 s | 690 | 4,868 | 7.05x | 673 | 4,804 | 7.14x |
+| Successful requests | 100% | 100% | | 100% | 100% | |
+
+* **First test**: a single result whose raw output and exact commit were not kept, so it cannot be verified. A `time.sleep(0.8)` left in the code suggests that its sync version also used a simulated delay.
+* **Repeated**: medians of 5 runs per version. Script: [`run_original.py`](benchmarks/run_original.py), raw k6 JSON: [`original-1495a74`](benchmarks/results/original-1495a74).
 
 Later commits check more on every invitation and are slower. In the same session `b3b33a7` reached 208.02 req/s; 5.8% of the throughput is the price of locking the Organization row, which keeps concurrent invitations within the member limit.
 
 The next two groups compare later commits, 3 runs each, with [`run.py`](benchmarks/run.py). Here the worker also waits for the delay on every email, so do not compare them directly with the table above.
 
-**Later commits, simulated delay of 800 ms.** The email is replaced by a `sleep`; this is **not real SMTP**.
+**Before and after the outbox, simulated delay of 800 ms** (`runserver`). The email is replaced by a `sleep`; this is **not real SMTP**.
 
 | Version | Average | P95 | Throughput | P95 vs. sync | Throughput vs. sync | Time to clear the queue |
 |---|---:|---:|---:|---:|---:|---:|
@@ -134,7 +140,7 @@ The next two groups compare later commits, 3 runs each, with [`run.py`](benchmar
 | Async, before the outbox (`b3b33a7`) | 87.00 ms | 113.57 ms | 217.76 req/s | -86.8% | 6.6x | 236 s |
 | Async, with the outbox (`977a67b`) | 95.41 ms | 126.97 ms | 204.97 req/s | -85.2% | 6.2x | 222 s |
 
-**Later commits, local SMTP test server with a 300 ms delay.** A real SMTP conversation, but not a real mail provider.
+**Before and after the outbox, local SMTP test server with a 300 ms delay** (`runserver`). A real SMTP conversation, but not a real mail provider.
 
 | Version | Average | P95 | Throughput | P95 vs. sync | Throughput vs. sync | Time to clear the queue |
 |---|---:|---:|---:|---:|---:|---:|
@@ -145,20 +151,6 @@ The next two groups compare later commits, 3 runs each, with [`run.py`](benchmar
 Raw data: [`before-outbox`](benchmarks/results/before-outbox) (commit `b3b33a7`, sync and async) and [`after-outbox`](benchmarks/results/after-outbox) (commit `977a67b`, async only, compared with the sync runs of `b3b33a7`).
 
 The improvement depends mainly on how slow the email is. Async makes the API respond sooner, not the emails arrive sooner: the worker still needs the time in the last column to finish after the load stops.
-
-### Earlier numbers (no raw data)
-
-> The raw output of the table below was not kept, so it cannot be verified. The surviving script and a commented-out `time.sleep(0.8)` suggest that the synchronous version used a simulated 800 ms delay instead of real SMTP. Repeating those conditions on the original code gave similar, but not identical, results (first table above).
-
-Benchmarked with k6 in the same Docker environment (simulating 30 concurrent virtual users continuously hitting `/api/invitations/` for 20 seconds):
-
-| **Metric** | **Before: Synchronous Blocking I/O** | **After: Celery + RabbitMQ Async Decoupling** | **Improvement** |
-|-----------------------|-------------------------------------------:|----------------------------------------:|------------------|
-| **Average Latency** | 836.73 ms | 73.20 ms | **91.3% reduction** |
-| **P95 Tail Latency** | 856.99 ms | 111.20 ms | **87.0% reduction** |
-| **Throughput** | 33.06 req/s | 242.43 req/s | **7.33x increase (+633%)** |
-| **Total Requests Processed** | 690 | 4,868 | **7.05x increase** |
-| **Success Rate** | 100% | 100% | **Zero errors maintained** |
 
 ### Distributed Concurrency Protection & Idempotency Validation (Stripe Webhook Concurrency Guard)
 
