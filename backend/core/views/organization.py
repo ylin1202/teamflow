@@ -133,10 +133,6 @@ class OrganizationInvitationViewSet(viewsets.ModelViewSet):
         if not org_id:
             return Response({"detail": "Missing X-Organization-ID header."}, status=status.HTTP_400_BAD_REQUEST)
 
-        org = Organization.objects.filter(id=org_id).first()
-        if not org:
-            return Response({"detail": "Organization not found."}, status=status.HTTP_404_NOT_FOUND)
-
         email = request.data.get("email", "").strip().lower()
         if not email:
             return Response({"detail": "Please provide a valid email address."}, status=status.HTTP_400_BAD_REQUEST)
@@ -146,8 +142,34 @@ class OrganizationInvitationViewSet(viewsets.ModelViewSet):
             return Response({"detail": "Invalid role."}, status=status.HTTP_400_BAD_REQUEST)
         ensure_can_assign_role(request.org_membership, role)
 
+        invitation, error = self._save_invitation(org_id, email, role)
+        if error:
+            return error
+
+        frontend_url = getattr(settings, "FRONTEND_URL", "http://localhost:3000")
+        accept_url = f"{frontend_url}/invite/accept?token={invitation.token}"
+
+        send_invitation_email_task.delay(
+            email=email,
+            organization_name=invitation.organization.name,
+            accept_url=accept_url,
+            sender_email=request.user.email,
+            role=role
+        )
+
+        serializer = self.get_serializer(invitation)
+        return Response(serializer.data, status=status.HTTP_201_CREATED)
+
+    @transaction.atomic
+    def _save_invitation(self, org_id, email, role):
+        """Check the member limit and save. Returns (invitation, error response)."""
+        # Locked until the invitation is saved, so concurrent requests are counted one by one.
+        org = Organization.objects.select_for_update().filter(id=org_id).first()
+        if not org:
+            return None, Response({"detail": "Organization not found."}, status=status.HTTP_404_NOT_FOUND)
+
         if OrganizationMember.objects.filter(organization=org, user__email__iexact=email).exists():
-            return Response(
+            return None, Response(
                 {"detail": "This person is already a member of the workspace."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
@@ -169,7 +191,7 @@ class OrganizationInvitationViewSet(viewsets.ModelViewSet):
                 total_occupied = current_members_count + pending_invites_count
 
                 if total_occupied >= member_limit:
-                    return Response(
+                    return None, Response(
                         {
                             "detail": f"Your current plan ({plan}) allows up to {member_limit} team members. "
                                       f"You already have {current_members_count} active member(s) and {pending_invites_count} pending invitation(s). "
@@ -181,28 +203,16 @@ class OrganizationInvitationViewSet(viewsets.ModelViewSet):
         invitation, created = OrganizationInvitation.objects.get_or_create(
             organization_id=org_id,
             email=email,
-            defaults={"role": role, "invited_by": request.user}
+            defaults={"role": role, "invited_by": self.request.user}
         )
 
         if not created:
             invitation.role = role
+            invitation.is_accepted = False
             invitation.token = secrets.token_urlsafe(32)
             invitation.expires_at = timezone.now() + timedelta(days=7)
             invitation.save()
-
-        frontend_url = getattr(settings, "FRONTEND_URL", "http://localhost:3000")
-        accept_url = f"{frontend_url}/invite/accept?token={invitation.token}"
-
-        send_invitation_email_task.delay(
-            email=email,
-            organization_name=invitation.organization.name,
-            accept_url=accept_url,
-            sender_email=request.user.email,
-            role=role
-        )
-
-        serializer = self.get_serializer(invitation)
-        return Response(serializer.data, status=status.HTTP_201_CREATED)
+        return invitation, None
 
 
 class AcceptInvitationView(APIView):
