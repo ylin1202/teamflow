@@ -185,6 +185,21 @@ class CheckoutCompletedTests(WebhookTestCase):
         self.assertFalse(Subscription.objects.exists())
         self.assertFalse(OutboxTask.objects.exists())
 
+    def test_payment_without_an_organization_is_kept_for_a_retry(self):
+        event = checkout_event(
+            "evt_1", self.org, customer="cus_new", client_reference_id=None, metadata={}
+        )
+        self.assertGreaterEqual(post_webhook(event).status_code, 500)
+        self.assertEqual(self.log().status, "failed")
+        self.assertIn("cs_evt_1", self.log().error_message)
+        self.assertFalse(OutboxTask.objects.exists())
+
+        # Once the customer is linked to its workspace, the next delivery succeeds.
+        Organization.objects.filter(id=self.org.id).update(stripe_customer_id="cus_new")
+        self.assertEqual(post_webhook(event).status_code, 200)
+        self.assertEqual(self.plan(), "PRO")
+        self.assertEqual(self.log().status, "processed")
+
     def test_null_metadata_is_accepted(self):
         event = checkout_event("evt_1", self.org, metadata=None, client_reference_id=None)
         self.assertEqual(post_webhook(event).status_code, 200)

@@ -36,6 +36,10 @@ class PriceLookupError(Exception):
     """The purchased plan could not be determined; Stripe must retry."""
 
 
+class OrganizationNotFound(Exception):
+    """A paid session matches no organization; the payment must not be dropped."""
+
+
 class StripeWebhookService:
     """
     Handles Stripe Webhook business logic:
@@ -176,8 +180,7 @@ class StripeWebhookService:
                 org = organizations.filter(stripe_customer_id=customer_id).first()
 
             if not org:
-                logger.error(f"[Webhook Error] Organization not found for session_id: {session_id}, org_id: {org_id}")
-                return
+                raise OrganizationNotFound(f"No organization for paid session {session_id}, org_id: {org_id}")
 
             # Synchronize Organization plan and Subscription records
             target_plan = cls.PRICE_MAP[price_id]
