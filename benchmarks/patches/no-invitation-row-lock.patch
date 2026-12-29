@@ -1,0 +1,13 @@
+diff --git a/backend/core/views/organization.py b/backend/core/views/organization.py
+index 78e7d92..72fa612 100644
+--- a/backend/core/views/organization.py
++++ b/backend/core/views/organization.py
+@@ -164,7 +164,7 @@ class OrganizationInvitationViewSet(viewsets.ModelViewSet):
+     def _save_invitation(self, org_id, email, role):
+         """Check the member limit and save. Returns (invitation, error response)."""
+         # Locked until the invitation is saved, so concurrent requests are counted one by one.
+-        org = Organization.objects.select_for_update().filter(id=org_id).first()
++        org = Organization.objects.filter(id=org_id).first()
+         if not org:
+             return None, Response({"detail": "Organization not found."}, status=status.HTTP_404_NOT_FOUND)
+ 

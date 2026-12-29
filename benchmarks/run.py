@@ -88,10 +88,9 @@ def environment():
     }
 
 
-def run_once(group, mode, number, folder, duration):
+def measure(folder, duration, services):
+    """One k6 run on fresh containers. The caller has set the BENCH_* variables."""
     folder.mkdir(parents=True)
-    env.update(BENCH_GROUP=group, BENCH_MODE=mode, BENCH_DELAY_MS=str(DELAY_MS[group]))
-    services = ["smtp", "web", "worker"] + (["relay"] if HAS_OUTBOX else [])
     compose("up", "-d", "--force-recreate", "--no-deps", *services)
     env["ORG_ID"] = tool("python", "/benchmarks/seed.py").splitlines()[-1]
     wait_for_api()
@@ -124,10 +123,8 @@ def run_once(group, mode, number, folder, duration):
     duration_ms = metrics["http_req_duration"]["values"]
     # Counted in the worker log, warm-up included; sync mode has no worker tasks.
     worker_done = compose("logs", "--no-log-prefix", "worker").count("succeeded in")
-    result = {
-        "group": group, "mode": mode, "run": number, "started": started,
-        "email": "simulated delay (sleep), no SMTP" if group == "simulated" else "local SMTP test server",
-        "email_delay_ms": DELAY_MS[group],
+    return {
+        "started": started,
         "vus": 30, "duration": duration, "sleep_s": 0.05,
         "payload": {"email": "bench_test@example.com", "role": "MEMBER"},
         "celery_concurrency": concurrency,
@@ -141,8 +138,20 @@ def run_once(group, mode, number, folder, duration):
         "max_outbox_backlog": backlog["max_outbox"],
         "drain_s": backlog["drain_seconds_after_k6"],
         "worker_tasks_done": worker_done,
-        "smtp_messages": smtp_count() if group == "smtp" else None,
+        "smtp_messages": smtp_count(),
     }
+
+
+def run_once(group, mode, number, folder, duration):
+    env.update(BENCH_GROUP=group, BENCH_MODE=mode, BENCH_DELAY_MS=str(DELAY_MS[group]))
+    result = {
+        "group": group, "mode": mode, "run": number,
+        "email": "simulated delay (sleep), no SMTP" if group == "simulated" else "local SMTP test server",
+        "email_delay_ms": DELAY_MS[group],
+        **measure(folder, duration, ["smtp", "web", "worker"] + (["relay"] if HAS_OUTBOX else [])),
+    }
+    if group == "simulated":
+        result["smtp_messages"] = None
     (folder / "result.json").write_text(json.dumps(result, indent=2))
     keys = ("requests", "requests_per_s", "avg_ms", "p95_ms", "error_rate", "max_backlog", "drain_s",
             "worker_tasks_done", "smtp_messages")

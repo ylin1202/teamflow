@@ -4,12 +4,19 @@ name: teamflow-bench
 x-backend: &backend
   build: ../backend
   volumes:
-    - ../backend:/app
+    - ${BENCH_BACKEND:-../backend}:/app
     - .:/benchmarks
   environment: &env
-    DJANGO_SETTINGS_MODULE: bench_settings
+    DJANGO_SETTINGS_MODULE: ${BENCH_SETTINGS:-bench_settings}
     PYTHONPATH: /app:/benchmarks
     DEBUG: "True"
+    SECRET_KEY: benchmark-only
+    ALLOWED_HOSTS: localhost
+    # bench_settings sets these too; older commits run with config.settings and need them.
+    EMAIL_HOST: smtp
+    EMAIL_PORT: "1025"
+    EMAIL_USE_TLS: "False"
+    DEFAULT_FROM_EMAIL: bench@example.com
     BENCH_MODE: ${BENCH_MODE:-async}
     BENCH_GROUP: ${BENCH_GROUP:-smtp}
     BENCH_DELAY_MS: ${BENCH_DELAY_MS:-300}
