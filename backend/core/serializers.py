@@ -52,6 +52,13 @@ class TaskSerializer(SameOrganizationProjectMixin, serializers.ModelSerializer):
         fields = ["id", "project", "organization", "title", "description", "status", "assignee", "created_at", "updated_at"]
         read_only_fields = ["organization"]
 
+    def validate_assignee(self, user):
+        org_id = self.context["request"].headers.get("X-Organization-ID")
+        if user and not OrganizationMember.objects.filter(organization_id=org_id, user=user).exists():
+            # Same message as an unknown id, so users of other tenants cannot be probed.
+            raise serializers.ValidationError(f'Invalid pk "{user.pk}" - object does not exist.')
+        return user
+
 
 class DocumentSerializer(SameOrganizationProjectMixin, serializers.ModelSerializer):
     class Meta:

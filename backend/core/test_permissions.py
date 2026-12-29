@@ -253,3 +253,24 @@ class CrossTenantWorkspaceTests(TenantTestCase):
                 )
                 self.assertEqual(response.status_code, 400)
                 self.assertEqual(model.objects.get().project_id, self.project.id)
+
+    def test_task_assignee_must_be_a_member_of_the_organization(self):
+        def body(user):
+            return {"title": "x", "project": str(self.project.id), "assignee": user and str(user.id)}
+
+        self.assertEqual(self.call(self.member, "post", "/api/tasks/", body(self.outsider)).status_code, 400)
+        self.assertFalse(Task.objects.exists())
+
+        created = self.call(self.member, "post", "/api/tasks/", body(self.admin))
+        self.assertEqual(created.status_code, 201)
+        url = f"/api/tasks/{created.data['id']}/"
+        self.assertEqual(self.call(self.member, "patch", url, {"assignee": str(self.outsider.id)}).status_code, 400)
+        self.assertEqual(Task.objects.get().assignee, self.admin)
+        self.assertEqual(self.call(self.member, "patch", url, {"assignee": None}).status_code, 200)
+
+    def test_task_of_a_former_member_can_still_be_edited(self):
+        task = Task.objects.create(
+            organization=self.org, project=self.project, title="t", assignee=self.outsider
+        )
+        response = self.call(self.member, "patch", f"/api/tasks/{task.id}/", {"status": "done"})
+        self.assertEqual(response.status_code, 200)
