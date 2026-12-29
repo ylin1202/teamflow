@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback } from "react";
 import api from "@/lib/api";
-import { Plus, CheckCircle2, Clock, ListTodo, Trash2, FileText, Edit2, X, Eye } from "lucide-react";
+import { Plus, CheckCircle2, Clock, ListTodo, Trash2, FileText, Edit2, X, Eye, GripVertical } from "lucide-react";
 import MarkdownRenderer from "./MarkdownRenderer";
 
 export interface Task {
@@ -12,6 +12,25 @@ export interface Task {
   description: string;
   status: "todo" | "in_progress" | "done";
   created_at: string;
+}
+
+interface Drag {
+  taskId: string;
+  startX: number;
+  startY: number;
+  x: number;
+  y: number;
+  over: Task["status"] | null;
+}
+
+function columnAt(x: number, y: number): Task["status"] | null {
+  for (const column of document.querySelectorAll<HTMLElement>("[data-column]")) {
+    const box = column.getBoundingClientRect();
+    if (x >= box.left && x <= box.right && y >= box.top && y <= box.bottom) {
+      return column.dataset.column as Task["status"];
+    }
+  }
+  return null;
 }
 
 interface KanbanBoardProps {
@@ -26,6 +45,11 @@ export default function KanbanBoard({ projectId, canDelete }: KanbanBoardProps) 
   const [isAddingTask, setIsAddingTask] = useState(false);
   const [isTaskLoading, setIsTaskLoading] = useState(false);
   const [descTab, setDescTab] = useState<"edit" | "preview">("edit");
+
+  // 拖曳與換欄狀態
+  const [drag, setDrag] = useState<Drag | null>(null);
+  const [savingIds, setSavingIds] = useState<string[]>([]);
+  const [moveError, setMoveError] = useState("");
 
   // Task 編輯 Modal 狀態
   const [editingTask, setEditingTask] = useState<Task | null>(null);
@@ -99,13 +123,45 @@ export default function KanbanBoard({ projectId, canDelete }: KanbanBoardProps) 
     }
   };
 
-  const handleUpdateTaskStatus = async (taskId: string, newStatus: Task["status"]) => {
+  // Shows the new column at once and moves the card back if the API call fails.
+  const moveTask = async (task: Task, newStatus: Task["status"]) => {
+    if (task.status === newStatus || savingIds.includes(task.id)) return;
+    const setStatus = (status: Task["status"]) =>
+      setTasks((prev) => prev.map((t) => (t.id === task.id ? { ...t, status } : t)));
+
+    setMoveError("");
+    setSavingIds((prev) => [...prev, task.id]);
+    setStatus(newStatus);
     try {
-      await api.patch(`/api/tasks/${taskId}/`, { status: newStatus });
-      fetchTasks();
+      await api.patch(`/api/tasks/${task.id}/`, { status: newStatus });
+      setStatus(newStatus); // A list loaded in the meantime may still hold the old column
     } catch (err) {
       console.error("Failed to update task status", err);
+      setStatus(task.status);
+      setMoveError(`Could not move "${task.title}". It is back in its previous column.`);
+    } finally {
+      setSavingIds((prev) => prev.filter((id) => id !== task.id));
     }
+  };
+
+  // Pointer events instead of HTML5 drag and drop, so that it also works by touch.
+  const handleDragStart = (e: React.PointerEvent, task: Task) => {
+    if (e.button !== 0 || savingIds.includes(task.id)) return;
+    e.preventDefault(); // Do not start a text selection
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setDrag({ taskId: task.id, startX: e.clientX, startY: e.clientY, x: e.clientX, y: e.clientY, over: null });
+  };
+
+  const handleDragMove = (e: React.PointerEvent) => {
+    if (!drag) return;
+    setDrag({ ...drag, x: e.clientX, y: e.clientY, over: columnAt(e.clientX, e.clientY) });
+  };
+
+  const handleDrop = (e: React.PointerEvent, task: Task) => {
+    if (!drag) return;
+    setDrag(null);
+    const column = columnAt(e.clientX, e.clientY);
+    if (column) moveTask(task, column);
   };
 
   const handleDeleteTask = async (taskId: string) => {
@@ -121,10 +177,29 @@ export default function KanbanBoard({ projectId, canDelete }: KanbanBoardProps) 
   const renderTaskCard = (t: Task) => (
     <div
       key={t.id}
-      className="bg-white p-3.5 rounded-xl border border-gray-200 shadow-sm space-y-2.5 hover:border-blue-300 transition"
+      className={`bg-white p-3.5 rounded-xl border border-gray-200 space-y-2.5 hover:border-blue-300 ${
+        drag?.taskId === t.id ? "relative z-20 shadow-lg opacity-90" : "shadow-sm transition"
+      }`}
+      style={
+        drag?.taskId === t.id
+          ? { transform: `translate(${drag.x - drag.startX}px, ${drag.y - drag.startY}px)` }
+          : undefined
+      }
     >
       <div className="flex justify-between items-start gap-2">
-        <h4 className="font-semibold text-gray-800 text-sm leading-snug">{t.title}</h4>
+        {/* Only the handle starts a drag, so the text of the card stays selectable */}
+        <span
+          title="Drag to another column"
+          aria-hidden="true"
+          onPointerDown={(e) => handleDragStart(e, t)}
+          onPointerMove={handleDragMove}
+          onPointerUp={(e) => handleDrop(e, t)}
+          onPointerCancel={() => setDrag(null)}
+          className="-ml-1.5 p-0.5 text-gray-300 hover:text-gray-500 shrink-0 touch-none cursor-grab active:cursor-grabbing"
+        >
+          <GripVertical className="w-4 h-4" />
+        </span>
+        <h4 className="flex-1 min-w-0 font-semibold text-gray-800 text-sm leading-snug">{t.title}</h4>
         <div className="flex items-center gap-1 shrink-0">
           <button
             onClick={() => handleStartEditTask(t)}
@@ -155,7 +230,7 @@ export default function KanbanBoard({ projectId, canDelete }: KanbanBoardProps) 
         {t.status === "todo" && (
           <div className="ml-auto">
             <button
-              onClick={() => handleUpdateTaskStatus(t.id, "in_progress")}
+              onClick={() => moveTask(t, "in_progress")}
               className="text-blue-600 hover:text-blue-700 font-semibold flex items-center gap-1 hover:underline cursor-pointer"
             >
               Start →
@@ -165,13 +240,13 @@ export default function KanbanBoard({ projectId, canDelete }: KanbanBoardProps) 
         {t.status === "in_progress" && (
           <>
             <button
-              onClick={() => handleUpdateTaskStatus(t.id, "todo")}
+              onClick={() => moveTask(t, "todo")}
               className="text-gray-400 hover:text-gray-600 font-medium cursor-pointer"
             >
               ← Back
             </button>
             <button
-              onClick={() => handleUpdateTaskStatus(t.id, "done")}
+              onClick={() => moveTask(t, "done")}
               className="text-emerald-600 hover:text-emerald-700 font-semibold flex items-center gap-1 hover:underline cursor-pointer"
             >
               Complete ✓
@@ -181,7 +256,7 @@ export default function KanbanBoard({ projectId, canDelete }: KanbanBoardProps) 
         {t.status === "done" && (
           <div>
             <button
-              onClick={() => handleUpdateTaskStatus(t.id, "in_progress")}
+              onClick={() => moveTask(t, "in_progress")}
               className="text-blue-600 hover:text-blue-700 font-medium hover:underline cursor-pointer"
             >
               ← Reopen
@@ -268,9 +343,18 @@ export default function KanbanBoard({ projectId, canDelete }: KanbanBoardProps) 
         </form>
       )}
 
+      {moveError && (
+        <div role="alert" className="flex items-center justify-between gap-3 px-4 py-2.5 text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg">
+          {moveError}
+          <button type="button" onClick={() => setMoveError("")} title="Dismiss" className="shrink-0 hover:text-red-900">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
       {/* Kanban Board Grid */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-        <div className="bg-gray-50 p-4 rounded-xl space-y-3 border border-gray-200">
+        <div data-column="todo" className={`bg-gray-50 p-4 rounded-xl space-y-3 border border-gray-200 ${drag?.over === "todo" ? "ring-2 ring-blue-400" : ""}`}>
           <div className="flex items-center justify-between font-semibold text-gray-700 pb-2 border-b border-gray-200 text-sm">
             <span className="flex items-center gap-2"><ListTodo className="w-4 h-4 text-gray-500" /> To Do</span>
             <span className="bg-gray-200 text-gray-700 text-xs px-2 py-0.5 rounded-full">{tasks.filter((t) => t.status === "todo").length}</span>
@@ -280,7 +364,7 @@ export default function KanbanBoard({ projectId, canDelete }: KanbanBoardProps) 
           </div>
         </div>
 
-        <div className="bg-blue-50/40 p-4 rounded-xl space-y-3 border border-blue-100">
+        <div data-column="in_progress" className={`bg-blue-50/40 p-4 rounded-xl space-y-3 border border-blue-100 ${drag?.over === "in_progress" ? "ring-2 ring-blue-400" : ""}`}>
           <div className="flex items-center justify-between font-semibold text-blue-900 pb-2 border-b border-blue-100 text-sm">
             <span className="flex items-center gap-2"><Clock className="w-4 h-4 text-blue-500" /> In Progress</span>
             <span className="bg-blue-200 text-blue-800 text-xs px-2 py-0.5 rounded-full">{tasks.filter((t) => t.status === "in_progress").length}</span>
@@ -290,7 +374,7 @@ export default function KanbanBoard({ projectId, canDelete }: KanbanBoardProps) 
           </div>
         </div>
 
-        <div className="bg-emerald-50/40 p-4 rounded-xl space-y-3 border border-emerald-100">
+        <div data-column="done" className={`bg-emerald-50/40 p-4 rounded-xl space-y-3 border border-emerald-100 ${drag?.over === "done" ? "ring-2 ring-blue-400" : ""}`}>
           <div className="flex items-center justify-between font-semibold text-emerald-900 pb-2 border-b border-emerald-100 text-sm">
             <span className="flex items-center gap-2"><CheckCircle2 className="w-4 h-4 text-emerald-500" /> Done</span>
             <span className="bg-emerald-200 text-emerald-800 text-xs px-2 py-0.5 rounded-full">{tasks.filter((t) => t.status === "done").length}</span>
