@@ -17,7 +17,6 @@ interface Invitation {
   id: string;
   email: string;
   role: string;
-  token?: string;
   is_accepted: boolean;
   created_at: string;
 }

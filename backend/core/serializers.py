@@ -29,10 +29,11 @@ class OrganizationMemberSerializer(serializers.ModelSerializer):
 
 
 class OrganizationInvitationSerializer(serializers.ModelSerializer):
+    # The token is left out on purpose: only the invited person gets it, by email.
     class Meta:
         model = OrganizationInvitation
-        fields = ["id", "organization", "email", "role", "invited_by", "is_accepted", "token", "expires_at", "created_at"]
-        read_only_fields = ["organization", "invited_by", "is_accepted", "token", "expires_at"]
+        fields = ["id", "organization", "email", "role", "invited_by", "is_accepted", "expires_at", "created_at"]
+        read_only_fields = ["organization", "invited_by", "is_accepted", "expires_at"]
         
 
 class SameOrganizationProjectMixin:
