@@ -2,76 +2,94 @@
 
 [![CI](https://github.com/ylin1202/teamflow/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/ylin1202/teamflow/actions/workflows/ci.yml)
 
-This project is a full-stack, multi-tenant team collaboration and project management SaaS platform. It uses a modern distributed microservices architecture — a Next.js (App Router) + NextAuth frontend, and a backend built on Django REST Framework, RabbitMQ + Celery for asynchronous task queues, Redis for distributed caching/locking, and MySQL as the relational database. It natively implements UUIDv7 index optimization, row-level multi-tenant isolation, a simulated Stripe one-time-purchase and quota control system, and a webhook service backed by Redis distributed anti-concurrency locks with database-level idempotency checks.
+Teamflow is a full-stack, multi-tenant SaaS platform for team collaboration and project management. It is a **modular monolith with asynchronous workers**: one Django REST Framework codebase runs as the API server, as a Celery worker and as an outbox relay, next to a Next.js 16 (App Router) frontend with NextAuth. MySQL is the relational database, RabbitMQ the message broker, and Redis holds the distributed locks. The platform includes application-level tenant isolation, role-based access control, UUIDv7 primary keys, one-time plan purchases through Stripe Checkout (test mode) with plan limits, and webhook processing that combines a Redis lock with a database row lock.
 
 ## Highlights
 
-* **Multi-Tenant Architecture**: Complete row-level tenant data isolation and automatic routing based on the `X-Organization-ID` header.
-* **High-Performance UUIDv7 Keys**: All tables use time-ordered UUIDv7 primary keys, balancing B-Tree index write performance with non-enumerable security.
-* **Stripe Billing & Quota Engine**: Integrates Stripe Checkout one-time purchase plans (test environment), dynamically validating project and member quota limits per plan.
-* **Distributed Webhook Resilience**: Combines Redis distributed locks with a `StripeEventLog` database table for dual-layer idempotency protection: the lock limits concurrent work, and a locked, re-checked database row guarantees that an event is applied once.
-* **Asynchronous Queue**: Uses RabbitMQ as the message broker driving Celery workers to asynchronously process team invitation emails and subscription upgrade notifications, with up to 3 retries at a fixed 60-second delay. Emails are queued through a transactional outbox, so a RabbitMQ outage delays them but does not lose them (at-least-once delivery).
-* **Granular RBAC Security**: OWNER / ADMIN / MEMBER role hierarchy protecting team assets.
-* **Decoupled Markdown Specs & Kanban**: Modular task board and a real-time technical spec document rendering/editing module.
-* **Dockerized Microservices**: Fully containerized orchestration of MySQL, Redis, RabbitMQ, Celery Worker, Django, and Next.js.
+* **Multi-Tenant Architecture**: Tenants share one database. Workspace endpoints check that the user is a member of the organization in the `X-Organization-ID` header and only return rows of that organization. Automated tests cover cross-tenant access.
+* **Granular RBAC**: OWNER / ADMIN / MEMBER roles, checked by the API for every workspace endpoint, including rules against granting yourself or others a higher role.
+* **Redis Lock + Database Row Lock**: Stripe webhooks are protected twice. A Redis lock with a unique token limits concurrent work, and a locked, re-checked `StripeEventLog` row guarantees that an event is applied once, even if the Redis lock expires.
+* **Transactional Outbox**: Emails are stored in the same transaction as the data they belong to and published to RabbitMQ afterwards. An outage delays them but does not lose them (at-least-once delivery). Celery sends them, with up to 3 retries at a fixed 60-second delay.
+* **Concurrency Tests**: 50 threads send the same Stripe event to the real endpoint with real MySQL and Redis. Other tests cover an expired lock, workers stopped with `SIGKILL`, and parallel requests at the plan limits.
+* **k6 Benchmark**: With a simulated 800 ms email delay, moving the email out of the request lowered P95 latency by 87.8% and raised throughput 7.24 times (original code, median of 5 runs). The current design with the outbox reached -85.2% and 6.2 times (median of 3 runs). See [Measured results](#measured-results) for the conditions and raw data.
+* **Stripe Billing & Plan Limits**: One-time plan purchases through Stripe Checkout in test mode, with project and member limits per plan.
+* **UUIDv7 Primary Keys**: All application tables use time-ordered UUIDv7 keys, which suit B-Tree indexes better than random UUIDs and do not reveal row counts.
+* **Kanban & Markdown Specs**: A task board with drag and drop, and project documents with a Markdown editor and preview, including tables.
+* **Docker Compose**: MySQL, Redis, RabbitMQ, the API, the Celery worker, the outbox relay and the frontend start with one command.
 
 ## Tech Stack
 
 | Layer | Technology | Purpose |
 |-------|------------|---------|
-| **Frontend** | Next.js · TypeScript · Tailwind CSS · Lucide React | User dashboard, Kanban board, and multi-tenant state management |
-| **State & Auth** | Zustand · NextAuth (Google OAuth) · Axios Interceptor | Tenant context switching, OAuth route guarding, and automatic header injection |
-| **Backend API** | Django · Django REST Framework · django-allauth | Core RESTful API, RBAC permission checks, and tenant-scoped viewsets |
-| **Message Broker** | RabbitMQ 3 (Management) | Message broker relay (AMQP protocol) |
-| **Task & Worker** | Celery | Asynchronous email delivery, task retry, and scheduling |
-| **Cache & Lock** | Redis 7 (Alpine) | Distributed webhook lock (`lock:stripe_event:*`) and caching |
-| **Database** | MySQL | Relational database, UUIDv7, indexing, and transactional consistency |
+| **Frontend** | Next.js 16 · React 19 · TypeScript 5 · Tailwind CSS 4 · Lucide React | User dashboard, Kanban board, and multi-tenant state management |
+| **State & Auth** | Zustand 5 · NextAuth 4 (Google OAuth) · Axios Interceptor | Tenant context switching, OAuth route guarding, and automatic header injection |
+| **Backend API** | Python 3.11 · Django 5.2 · Django REST Framework 3.17 · django-allauth | Core RESTful API, RBAC permission checks, and tenant-scoped viewsets |
+| **Message Broker** | RabbitMQ 3 (Management) | Message broker (AMQP protocol) |
+| **Tasks & Outbox** | Celery 5.6 · custom outbox relay | Asynchronous email delivery with retries, published from a transactional outbox |
+| **Distributed Lock** | Redis 7 (Alpine) | Webhook lock per Stripe event (`lock:stripe_event:*`) |
+| **Database** | MySQL 8.0 | Relational data, row locks, transactions, and the outbox table |
 | **Payment Gateway** | Stripe API (Checkout & Webhooks) | One-time plan purchases, checkout sessions, and payment auditing |
-| **Deployment** | Docker · Docker Compose | Multi-container service orchestration and environment isolation |
+| **Containers & CI** | Docker Compose · GitHub Actions | Local development, isolated test stack, and automated checks |
 
 ## System Architecture
 
+The API, the Celery worker and the outbox relay are separate processes of the same Django project. They share its models and the MySQL database.
+
 ```
-                               +------------------------------------------+
-                               |         Client Browser (Next.js)         |
-                               |------------------------------------------|
-                               | • NextAuth Google OAuth & Middleware     |
-                               | • Zustand Multi-Tenant Workspace Store   |
-                               | • KanbanBoard & MarkdownSpecs Modules    |
-                               +--------------------+---------------------+
-                                                    |
-                                            X-Organization-ID
-                                                    |
-                                                    v
-+-----------------------+      +------------------------------------------+      +-----------------------+
-|  Stripe Billing API   |<---->|         Django Backend (DRF API)         |<---->|         MySQL         |
-|-----------------------|      |------------------------------------------|      |-----------------------|
-| • Checkout Sessions   |      | • TenantBaseViewSet (Row Isolation)      |      | • saas_organization   |
-| • Webhook Dispatcher  |      | • StripeWebhookService (Idempotency)     |      | • saas_project / task |
-+-----------------------+      | • Signal: Auto Workspace Provisioning    |      | • UUIDv7 PK Indices   |
-                               +---------+----------------------+---------+      +-----------------------+
-                                         |                      |
-                            Redis Lock   |                      | AMQP Tasks
-                                         v                      v
-                        +----------------------+      +----------------------+
-                        |        Redis         |      | RabbitMQ Message Bus |
-                        |----------------------|      |----------------------|
-                        | • Distributed Lock   |      | • AMQP Broker (5672) |
-                        |   (lock:stripe_event)|      | • Management (15672) |
-                        +----------------------+      +----------+-----------+
-                                                                 |
-                                                                 v
-                                                      +----------------------+
-                                                      |    Celery Worker     |
-                                                      |----------------------|
-                                                      | • send_invitation    |
-                                                      | • send_subscription  |
-                                                      +----------------------+
+                          +------------------------------------------+
+                          |       Client Browser (Next.js 16)        |
+                          |------------------------------------------|
+                          | • NextAuth Google OAuth & Middleware     |
+                          | • Zustand Multi-Tenant Workspace Store   |
+                          | • KanbanBoard & MarkdownSpecs Modules    |
+                          +------------------------------------------+
+                                                |
+                                                |  X-Organization-ID
+                                                v
++--------------------------+      +--------------------------+      +--------------------------+
+|        Stripe API        |<---->|     Django API (DRF)     |----->|          Redis           |
+|--------------------------|      |--------------------------|      |--------------------------|
+| • Checkout Sessions      |      | • Tenant scope & RBAC    |      | • Lock per Stripe event  |
+| • Webhook events         |      | • StripeWebhookService   |      |   (lock:stripe_event:*)  |
++--------------------------+      | • Quota checks           |      +--------------------------+
+                                  | • Signal: new workspace  |
+                                  +--------------------------+
+                                                |
+                                                |  data, event status and email task
+                                                |  in one transaction
+                                                v
+                                  +--------------------------+
+                                  |          MySQL           |
+                                  |--------------------------|
+                                  | • Tenant data (UUIDv7)   |
+                                  | • saas_stripe_event_log  |
+                                  | • saas_outbox_task       |
+                                  +--------------------------+
+                                                |
+                                                |  unsent tasks
+                                                v
+                                  +--------------------------+
+                                  |       Outbox Relay       |
+                                  |--------------------------|
+                                  | • run_outbox_relay       |
+                                  | • Marks tasks as sent    |
+                                  +--------------------------+
+                                                |
+                                                |  publish, wait for the confirm
+                                                v
+                                  +--------------------------+      +--------------------------+
+                                  |         RabbitMQ         |----->|      Celery Worker       |
+                                  |--------------------------|      |--------------------------|
+                                  | • AMQP Broker (5672)     |      | • Invitation email       |
+                                  | • Management (15672)     |      | • Welcome email          |
+                                  +--------------------------+      +--------------------------+
 ```
+
+The worker sends the emails over SMTP and reads the workspace for the welcome email from MySQL.
 
 ## Data Flow: Webhook Idempotency
 
-Checkout sessions can only be created by an organization Owner. After payment completes, the backend verifies the signature via the Stripe webhook secret, then uses a Redis distributed lock combined with the `StripeEventLog` table to guarantee event idempotency, preventing duplicate plan upgrades or task dispatches. Notifications are finally sent asynchronously via Celery.
+Checkout sessions can only be created by an organization Owner. After payment completes, the backend verifies the signature via the Stripe webhook secret, then uses a Redis distributed lock combined with the `StripeEventLog` table so that an event upgrades a plan and queues its email only once. The welcome email is then sent asynchronously through the outbox and Celery.
 
 An event is acknowledged with 200 only once it is `PROCESSED`. If another worker holds the lock, Stripe gets 409; if the Stripe API fails, the price is unknown or no organization matches the payment, the event is marked `FAILED` and Stripe gets 500. Stripe then delivers the event again. Events without a valid Stripe signature are always rejected, also in `DEBUG`.
 
@@ -95,7 +113,7 @@ Checkout only sells a higher plan than the current one. If two checkouts were op
                                 │
                                 ▼
                  MySQL 8.0 Subscription Update
-             (Update Plan, Quota & Status, and store
+             (Update Plan & Status, and store
               the email task in saas_outbox_task)
                                 │
                                 ▼
@@ -183,10 +201,12 @@ To defend against race conditions caused by payment gateway retries and transien
 * Delivery is **at-least-once**, not exactly-once. If a relay dies after publishing but before saving `sent_at`, or a worker dies after sending but before acknowledging, the email is sent twice.
 
 ### UUIDv7 Time-Ordered Primary Key Architecture
-* All models inherit from `BaseModel`, using `uuid6.uuid7()` as the default primary key — retaining the non-enumerable, distributed-safety benefits of traditional UUIDs while significantly reducing B-Tree index page splits thanks to time-ordering.
+* All application models, including the custom `User`, use `uuid6.uuid7()` as the default primary key — keeping the benefits of UUIDs (no visible row counts, no central counter) while new rows are added near the end of the B-Tree index instead of at random positions.
 
 ### Multi-Tenant Isolation Base
-* Automatically parses the `X-Organization-ID` request header and enforces organization boundaries in `get_queryset()` and `perform_create()`, ensuring zero cross-tenant data leakage.
+* Permission classes check the user's membership and role in the organization named by the `X-Organization-ID` header before a workspace view runs.
+* `TenantBaseViewSet` then limits `get_queryset()` to that organization and assigns it in `perform_create()`. Serializers reject projects and assignees of other organizations.
+* The isolation is enforced by the application, not by the database. [`test_permissions.py`](backend/core/test_permissions.py) checks reads, writes and references across tenants.
 
 ### Quota Limits & Tiered Plan Management
 * Free Tier: up to 5 projects, 3 team members.
@@ -197,7 +217,8 @@ To defend against race conditions caused by payment gateway retries and transien
 ## Repository Structure
 
 ```
-├── backend/                              # Django core backend
+├── .github/workflows/ci.yml              # Backend tests and frontend type check
+├── backend/                              # Django backend (API, worker and relay)
 │   ├── config/                           # Project configuration module
 │   │   ├── __init__.py
 │   │   ├── asgi.py                       # ASGI entry point
@@ -237,8 +258,7 @@ To defend against race conditions caused by payment gateway retries and transien
 │   │   └── tests.py                      # Quota and webhook basics
 │   ├── .dockerignore                     # Backend Docker ignore file
 │   ├── .env.example                      # Template for backend/.env
-│   ├── .env                              # Backend environment variables
-│   ├── db.sqlite3                        # Local SQLite dev database
+│   ├── .env                              # Backend environment variables (not committed)
 │   ├── Dockerfile                        # Backend Docker build file
 │   ├── manage.py                         # Django management script
 │   └── requirements.txt                  # Python dependencies
@@ -251,7 +271,8 @@ To defend against race conditions caused by payment gateway retries and transien
 │   │   │   ├── dashboard/                # Dashboard entry point
 │   │   │   │   ├── billing/              # Plan & billing management page
 │   │   │   │   │   └── page.tsx
-│   │   │   │   ├── projects/             # Project Kanban & docs page
+│   │   │   │   ├── projects/[id]/        # Project Kanban & docs page
+│   │   │   │   │   ├── components/       # KanbanBoard, MarkdownSpecs, MarkdownRenderer
 │   │   │   │   │   └── page.tsx
 │   │   │   │   ├── team/                 # Team members & invitations page
 │   │   │   │   │   └── page.tsx
@@ -280,11 +301,10 @@ To defend against race conditions caused by payment gateway retries and transien
 │   │   └── middleware.ts                 # Route guard middleware
 │   ├── .dockerignore                     # Frontend Docker ignore file
 │   ├── .env.example                      # Template for frontend/.env.local
-│   ├── .env.local                        # Frontend environment variables
+│   ├── .env.local                        # Frontend environment variables (not committed)
 │   ├── .gitignore                        # Frontend Git ignore list
 │   ├── Dockerfile                        # Frontend Docker build file
 │   ├── eslint.config.mjs                 # ESLint configuration
-│   ├── next-env.d.ts                     # Next.js type declarations
 │   ├── next.config.ts                    # Next.js build configuration
 │   ├── package-lock.json                 # npm dependency lockfile
 │   ├── package.json                      # Frontend dependencies
@@ -295,7 +315,7 @@ To defend against race conditions caused by payment gateway retries and transien
 ├── docker-compose.yml                    # Container service orchestration
 ├── docker-compose.test.yml               # Isolated MySQL and Redis for the tests
 ├── .env.example                          # Template for .env
-├── .env                                  # Root global environment variables
+├── .env                                  # Variables for Docker Compose (not committed)
 └── .gitignore                            # Root Git ignore list
 ```
 
@@ -303,12 +323,12 @@ To defend against race conditions caused by payment gateway retries and transien
 
 | Service | Container | Internal/External Port | Description |
 |--------------------|----------------------|---------------|------|
-| **frontend** | `saas_frontend` | `3000:3000` | Next.js 15 frontend web app |
+| **frontend** | `saas_frontend` | `3000:3000` | Next.js 16 frontend web app |
 | **web** | `saas_django` | `8000:8000` | Django REST Framework core API |
-| **celery_worker** | `saas_celery` | (internal network) | Persistent async email delivery & background task worker |
+| **celery_worker** | `saas_celery` | (internal network) | Sends the emails in the background |
 | **outbox_relay** | `saas_outbox_relay` | (internal network) | Publishes queued email tasks from MySQL to RabbitMQ |
 | **rabbitmq** | `saas_rabbitmq` | `5672:5672` / `15672:15672` | RabbitMQ AMQP broker & web management console |
-| **redis** | `saas_redis` | `6379:6379` | Redis cache & Stripe distributed anti-concurrency lock |
+| **redis** | `saas_redis` | `6379:6379` | Distributed lock for Stripe webhooks |
 | **db** | `saas_mysql` | `3306:3306` | MySQL 8.0 relational database (with health checks) |
 
 ## Quickstart
@@ -323,7 +343,7 @@ cp frontend/.env.example frontend/.env.local
 
 Replace the `change-me` values. The API does not start without a private `SECRET_KEY` unless `DEBUG=True`. The two Stripe price IDs must also match the ones in `frontend/src/app/dashboard/billing/page.tsx`.
 
-**Start all microservice containers**
+**Start all containers**
 ```
 docker compose up -d --build
 ```
@@ -369,7 +389,7 @@ docker compose -f docker-compose.test.yml down
 | **Edit Markdown spec document** | ✅ | ✅ | ✅ |
 | **Delete Markdown spec document** | ✅ | ✅ | ❌ |
 
-¹ Only an Owner can grant the Owner role, by role change or invitation, or change another Owner.
+¹ Only an Owner can grant the Owner role, by role change or invitation, or change another Owner. An Owner cannot be removed.
 
 ## Protocols & API Reference
 
@@ -400,7 +420,7 @@ docker compose -f docker-compose.test.yml down
 | `DELETE` | `/api/projects/{id}/` | Delete a project (Owner/Admin only). |
 | `GET` | `/api/tasks/?project_id=...` | Get the Kanban task list for a project. |
 | `POST` | `/api/tasks/` | Create a Kanban task. |
-| `PUT / PATCH` | `/api/tasks/{id}/` | Edit task title, description, status (`TODO` / `IN_PROGRESS` / `DONE`), or assignee. |
+| `PUT / PATCH` | `/api/tasks/{id}/` | Edit task title, description, status (`todo` / `in_progress` / `done`), or assignee. |
 | `DELETE` | `/api/tasks/{id}/` | Delete a Kanban task (Owner/Admin only). |
 | `GET` | `/api/documents/?project_id=...` | Get a project's Markdown spec document list. |
 | `POST` | `/api/documents/` | Create a project Markdown spec document. |
