@@ -97,7 +97,6 @@ class SaasBackendTests(APITestCase):
             organization=self.org_a,
             plan="ENTERPRISE",
             status="active",
-            max_projects=150,
             stripe_price_id=settings.STRIPE_PRICE_ENTERPRISE or "price_enterprise_mock",
         )
 
@@ -108,6 +107,13 @@ class SaasBackendTests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data["plan"], "ENTERPRISE")
         self.assertEqual(response.data["max_projects"], 150)
+
+    def test_limit_is_not_stored_next_to_the_plan(self):
+        """
+        Target: The plan is the only source of the project limit.
+        Expected: Subscription has no copy of the limit that could go stale.
+        """
+        self.assertNotIn("max_projects", [field.name for field in Subscription._meta.get_fields()])
 
     def test_project_quota_usage_missing_header(self):
         """

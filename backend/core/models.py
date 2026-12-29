@@ -140,7 +140,7 @@ class SubscriptionPlan(models.TextChoices):
 # Organization Subscription & Quotas
 class Subscription(BaseModel):
     """
-    Tracks Stripe subscription metadata and project quota limits per organization.
+    Tracks Stripe subscription metadata per organization. Limits follow from the plan.
     """
     organization = models.OneToOneField(
         Organization, on_delete=models.CASCADE, related_name="subscription"
@@ -166,9 +166,6 @@ class Subscription(BaseModel):
         choices=SubscriptionStatus.choices, 
         default=SubscriptionStatus.ACTIVE
     )
-    
-    # Quota Limits (Free: 5, Pro: 25, Enterprise: 150)
-    max_projects = models.IntegerField(default=5, help_text="Maximum allowed projects for this plan")
     
     current_period_start = models.DateTimeField(null=True, blank=True)
     current_period_end = models.DateTimeField(null=True, blank=True)
