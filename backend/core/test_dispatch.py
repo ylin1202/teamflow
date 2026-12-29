@@ -1,7 +1,8 @@
 """The webhook and the invitation API must really put a task on the broker.
 
-`.delay` is not mocked: messages go to Celery's in-memory broker, are read back
-from the queue, and the task is then run with exactly the arguments it was sent.
+Publishing is not mocked: the outbox relay sends to Celery's in-memory broker, the
+message is read back from the queue, and the task is then run with exactly the
+arguments it was sent.
 """
 from unittest.mock import patch
 
@@ -9,10 +10,15 @@ from celery import current_app
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core import mail
-from django.test import TransactionTestCase
+from django.core.management import call_command
+from django.test import SimpleTestCase, TransactionTestCase
+from kombu.exceptions import OperationalError
 from rest_framework.test import APIClient
 
-from core.models import Organization, OrganizationInvitation, OrganizationMember
+from core.models import Organization, OrganizationInvitation, OrganizationMember, OutboxTask
+from core.services.outbox import enqueue, publish_next
+from core.tasks import send_invitation_email_task
+from core.test_concurrency import run_together
 from core.testing import checkout_event, clear_event_locks, line_items, post_webhook
 
 User = get_user_model()
@@ -67,11 +73,21 @@ class DispatchTests(TransactionTestCase):
             "/api/invitations/", {"email": email}, format="json", HTTP_X_ORGANIZATION_ID=str(self.org.id)
         )
 
+    def unsent(self):
+        return OutboxTask.objects.filter(sent_at__isnull=True).count()
+
+    def relay(self):
+        """What the relay process does on one pass."""
+        while publish_next():
+            pass
+
     def test_invitation_api_queues_the_email(self):
         self.assertEqual(self.invite("new@example.com").status_code, 201)
+        self.relay()
         tasks = self.sent_tasks()
         self.assertEqual([task[0] for task in tasks], ["core.tasks.send_invitation_email_task"])
         self.assertEqual(mail.outbox, [])  # nothing is sent inside the request
+        self.assertEqual(self.unsent(), 0)
 
         self.run_task(tasks[0])
         self.assertEqual(mail.outbox[0].to, ["new@example.com"])
@@ -79,15 +95,19 @@ class DispatchTests(TransactionTestCase):
 
     def test_rejected_invitation_queues_nothing(self):
         self.assertEqual(self.invite("").status_code, 400)
-        self.assertEqual(self.sent_tasks(), [])
+        self.assertFalse(OutboxTask.objects.exists())
 
     @patch("stripe.checkout.Session.list_line_items", return_value=line_items(settings.STRIPE_PRICE_PRO))
     def test_webhook_queues_the_welcome_email_once(self, _):
         event = checkout_event("evt_1", self.org)
         for _ in range(2):
             self.assertEqual(post_webhook(event).status_code, 200)
+        self.relay()
         tasks = self.sent_tasks()
-        self.assertEqual(tasks, [("core.tasks.send_subscription_welcome_email", [str(self.org.id)], {})])
+        self.assertEqual(
+            [(name, kwargs) for name, _, kwargs in tasks],
+            [("core.tasks.send_subscription_welcome_email", {"organization_id": str(self.org.id)})],
+        )
 
         self.run_task(tasks[0])
         self.assertEqual(mail.outbox[0].to, ["o@example.com"])
@@ -96,4 +116,75 @@ class DispatchTests(TransactionTestCase):
     @patch("stripe.checkout.Session.list_line_items", return_value=line_items("price_other"))
     def test_failed_webhook_queues_nothing(self, _):
         self.assertEqual(post_webhook(checkout_event("evt_1", self.org)).status_code, 500)
-        self.assertEqual(self.sent_tasks(), [])
+        self.assertFalse(OutboxTask.objects.exists())
+
+    @patch("stripe.checkout.Session.list_line_items", return_value=line_items(settings.STRIPE_PRICE_PRO))
+    def test_broker_outage_delays_emails_but_loses_none(self, _):
+        self.use_broker("amqp://guest:guest@127.0.0.1:1//")  # nothing listens there
+        self.assertEqual(self.invite("new@example.com").status_code, 201)
+        self.assertEqual(post_webhook(checkout_event("evt_1", self.org)).status_code, 200)
+        with self.assertRaises(OperationalError):
+            self.relay()
+        self.assertEqual(self.unsent(), 2)
+
+        self.use_broker("memory://")
+        self.relay()
+        self.assertEqual(
+            [task[0] for task in self.sent_tasks()],
+            ["core.tasks.send_invitation_email_task", "core.tasks.send_subscription_welcome_email"],
+        )
+        self.assertEqual(self.unsent(), 0)
+
+    def test_relay_command_survives_an_outage_and_catches_up(self):
+        """Runs the real command: RabbitMQ is down for the first passes, then returns."""
+        self.use_broker("amqp://guest:guest@127.0.0.1:1//")
+        self.assertEqual(self.invite("new@example.com").status_code, 201)
+        unsent_after_pass = []
+
+        def between_passes(_):
+            unsent_after_pass.append(self.unsent())
+            if len(unsent_after_pass) == 2:
+                self.use_broker("memory://")
+            if len(unsent_after_pass) == 3:
+                raise KeyboardInterrupt
+
+        with patch("core.management.commands.run_outbox_relay.time.sleep", side_effect=between_passes):
+            with self.assertRaises(KeyboardInterrupt):
+                call_command("run_outbox_relay")
+        self.assertEqual(unsent_after_pass, [1, 1, 0])
+        self.assertEqual(len(self.sent_tasks()), 1)
+
+    def test_delivery_is_at_least_once(self):
+        """A relay that dies after publishing but before saving sent_at sends again."""
+        self.invite("new@example.com")
+        with patch.object(OutboxTask, "save", side_effect=RuntimeError("relay died")):
+            with self.assertRaises(RuntimeError):
+                publish_next()
+        self.assertEqual(self.unsent(), 1)
+        self.relay()
+        self.assertEqual(len(self.sent_tasks()), 2)
+
+    def test_invitation_and_its_email_are_saved_together(self):
+        with patch("core.views.organization.enqueue", side_effect=RuntimeError):
+            with self.assertRaises(RuntimeError):
+                self.invite("new@example.com")
+        self.assertFalse(OrganizationInvitation.objects.exists())
+
+    def test_parallel_relays_publish_each_task_once(self):
+        emails = sorted(f"p{i:02}@example.com" for i in range(30))
+        for email in emails:
+            enqueue(
+                send_invitation_email_task,
+                email=email, organization_name="Org", accept_url="u", sender_email="s", role="MEMBER",
+            )
+        run_together(4, lambda _: self.relay())
+        self.assertEqual(sorted(kwargs["email"] for _, _, kwargs in self.sent_tasks()), emails)
+        self.assertEqual(self.unsent(), 0)
+
+
+class SynchronousModeTests(SimpleTestCase):
+    def test_normal_settings_never_send_inside_the_request(self):
+        """Only benchmarks/bench_settings.py, which is not in the image, turns this on."""
+        self.assertFalse(getattr(settings, "CELERY_TASK_ALWAYS_EAGER", False))
+        source = (settings.BASE_DIR / "config" / "settings.py").read_text()
+        self.assertNotIn("EAGER", source)

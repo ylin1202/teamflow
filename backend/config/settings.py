@@ -247,6 +247,9 @@ RABBITMQ_PORT = os.getenv('RABBITMQ_PORT', '5672')
 # RabbitMQ Broker URL (AMQP Protocol)
 CELERY_BROKER_URL = f'amqp://{RABBITMQ_USER}:{RABBITMQ_PASS}@{RABBITMQ_HOST}:{RABBITMQ_PORT}//'
 
+# Wait until RabbitMQ confirms a message, so the outbox never drops one that was not accepted
+CELERY_BROKER_TRANSPORT_OPTIONS = {'confirm_publish': True}
+
 # Use Redis as the Task Result Backend
 CELERY_RESULT_BACKEND = REDIS_URL
 

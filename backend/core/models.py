@@ -211,6 +211,24 @@ class StripeEventLog(BaseModel):
         return f"{self.event_id} - {self.type} ({self.status})"
     
 
+# Transactional Outbox
+class OutboxTask(BaseModel):
+    """
+    A Celery task waiting to be published. It is written in the same transaction as
+    the data it belongs to. The relay sets sent_at once RabbitMQ has confirmed it.
+    """
+    task_name = models.CharField(max_length=255)
+    kwargs = models.JSONField(default=dict)
+    sent_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "saas_outbox_task"
+        indexes = [models.Index(fields=["sent_at", "created_at"], name="outbox_pending_idx")]
+
+    def __str__(self):
+        return f"{self.task_name} ({self.id})"
+
+
 # Workspace Project Model
 class Project(BaseModel):
     """

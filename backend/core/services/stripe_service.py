@@ -8,6 +8,7 @@ from django.conf import settings
 from django.utils import timezone
 
 from core.models import Organization, StripeEventLog, Subscription, SubscriptionStatus
+from core.services.outbox import enqueue
 from core.tasks import send_subscription_welcome_email
 
 logger = logging.getLogger(__name__)
@@ -191,11 +192,7 @@ class StripeWebhookService:
             subscription.status = SubscriptionStatus.ACTIVE
             subscription.save()
 
-            # robust: the upgrade is committed by now, so a broker outage must not turn
-            # it into an error response.
-            transaction.on_commit(
-                lambda: send_subscription_welcome_email.delay(str(org.id)), robust=True
-            )
+            enqueue(send_subscription_welcome_email, organization_id=str(org.id))
 
             logger.info(f"[Webhook Success] Upgraded Org {org.id} to Plan '{target_plan}'")
 

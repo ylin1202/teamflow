@@ -15,6 +15,7 @@ from core.models import (
     Organization,
     OrganizationInvitation,
     OrganizationMember,
+    OutboxTask,
     Project,
     StripeEventLog,
 )
@@ -68,21 +69,19 @@ class QuotaConcurrencyTests(TransactionTestCase):
                 self.assertEqual(sorted(codes), [201] * 2 + [400] * (self.THREADS - 2))
 
     def test_concurrent_invitations_stay_within_the_limit(self):
-        with patch("core.views.organization.send_invitation_email_task.delay") as delay:
-            codes = run_together(
-                self.THREADS, lambda i: self.post("/api/invitations/", {"email": f"p{i}@example.com"})
-            )
+        codes = run_together(
+            self.THREADS, lambda i: self.post("/api/invitations/", {"email": f"p{i}@example.com"})
+        )
         # FREE allows 3 people and the owner is one of them.
         self.assertEqual(OrganizationInvitation.objects.filter(organization=self.org).count(), 2)
         self.assertEqual(sorted(codes), [201] * 2 + [400] * (self.THREADS - 2))
-        self.assertEqual(delay.call_count, 2)
+        self.assertEqual(OutboxTask.objects.count(), 2)
 
     def test_inviting_a_former_member_again_uses_a_seat_and_works(self):
         OrganizationInvitation.objects.create(
             organization=self.org, email="p@example.com", invited_by=self.owner, is_accepted=True
         )
-        with patch("core.views.organization.send_invitation_email_task.delay"):
-            self.assertEqual(self.post("/api/invitations/", {"email": "p@example.com"}), 201)
+        self.assertEqual(self.post("/api/invitations/", {"email": "p@example.com"}), 201)
         self.assertFalse(OrganizationInvitation.objects.get().is_accepted)
 
 
@@ -93,7 +92,7 @@ class WebhookConcurrencyTests(WebhookTestCase):
         self.assertEqual(self.plan(), "PRO")
         self.assertEqual(StripeEventLog.objects.count(), 1)
         self.assertEqual(self.log().status, "processed")
-        self.welcome_email.assert_called_once_with(str(self.org.id))
+        self.assert_one_welcome_email()
 
     def test_50_simultaneous_deliveries_of_one_event(self):
         event = checkout_event("evt_1", self.org)
@@ -199,10 +198,10 @@ class KilledWorkerTests(WebhookTestCase):
         self.assertEqual(post_webhook(event).status_code, 200)
         self.assertEqual(self.plan(), "PRO")
         self.assertEqual(self.log().status, "processed")
-        self.welcome_email.assert_called_once_with(str(self.org.id))
+        self.assert_one_welcome_email()
 
     def test_killed_while_calling_stripe(self):
         self.check_recovery("stripe.checkout.Session.list_line_items")
 
     def test_killed_inside_the_transaction(self):
-        self.check_recovery("core.services.stripe_service.transaction.on_commit")
+        self.check_recovery("core.services.stripe_service.enqueue")

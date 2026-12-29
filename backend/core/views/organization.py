@@ -18,6 +18,7 @@ from core.models import (
 )
 from core.serializers import OrganizationMemberSerializer, OrganizationInvitationSerializer
 from core.permissions import IsOrganizationMember, IsOrganizationAdmin, ensure_can_assign_role
+from core.services.outbox import enqueue
 from core.tasks import send_invitation_email_task
 
 # Member invitation limits per subscription plan
@@ -146,23 +147,12 @@ class OrganizationInvitationViewSet(viewsets.ModelViewSet):
         if error:
             return error
 
-        frontend_url = getattr(settings, "FRONTEND_URL", "http://localhost:3000")
-        accept_url = f"{frontend_url}/invite/accept?token={invitation.token}"
-
-        send_invitation_email_task.delay(
-            email=email,
-            organization_name=invitation.organization.name,
-            accept_url=accept_url,
-            sender_email=request.user.email,
-            role=role
-        )
-
         serializer = self.get_serializer(invitation)
         return Response(serializer.data, status=status.HTTP_201_CREATED)
 
     @transaction.atomic
     def _save_invitation(self, org_id, email, role):
-        """Check the member limit and save. Returns (invitation, error response)."""
+        """Check the member limit, save, and queue the email. Returns (invitation, error response)."""
         # Locked until the invitation is saved, so concurrent requests are counted one by one.
         org = Organization.objects.select_for_update().filter(id=org_id).first()
         if not org:
@@ -212,6 +202,16 @@ class OrganizationInvitationViewSet(viewsets.ModelViewSet):
             invitation.token = secrets.token_urlsafe(32)
             invitation.expires_at = timezone.now() + timedelta(days=7)
             invitation.save()
+
+        frontend_url = getattr(settings, "FRONTEND_URL", "http://localhost:3000")
+        enqueue(
+            send_invitation_email_task,
+            email=email,
+            organization_name=org.name,
+            accept_url=f"{frontend_url}/invite/accept?token={invitation.token}",
+            sender_email=self.request.user.email,
+            role=role,
+        )
         return invitation, None
 
 

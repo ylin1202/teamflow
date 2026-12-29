@@ -7,7 +7,7 @@ from django.db import connection
 from django.test import TransactionTestCase
 from rest_framework.test import APIClient
 
-from core.models import Organization, OrganizationMember, StripeEventLog, Subscription
+from core.models import Organization, OrganizationMember, OutboxTask, StripeEventLog, Subscription
 from core.services.stripe_service import redis_client
 from core.testing import checkout_event, clear_event_locks, line_items, post_webhook
 
@@ -29,12 +29,18 @@ class WebhookTestCase(TransactionTestCase):
 
         self.list_line_items = self.start_patch("stripe.checkout.Session.list_line_items")
         self.list_line_items.return_value = line_items(PRO)
-        self.welcome_email = self.start_patch("core.services.stripe_service.send_subscription_welcome_email.delay")
 
     def start_patch(self, target):
         patcher = patch(target)
         self.addCleanup(patcher.stop)
         return patcher.start()
+
+    def assert_one_welcome_email(self):
+        tasks = list(OutboxTask.objects.values_list("task_name", "kwargs"))
+        self.assertEqual(
+            tasks,
+            [("core.tasks.send_subscription_welcome_email", {"organization_id": str(self.org.id)})],
+        )
 
     def plan(self):
         self.org.refresh_from_db()
@@ -102,7 +108,7 @@ class LockTests(WebhookTestCase):
         self.list_line_items.side_effect = slow_lookup
         self.assertEqual(post_webhook(event).status_code, 200)
         self.assertEqual(self.list_line_items.call_count, 2)
-        self.welcome_email.assert_called_once_with(str(self.org.id))
+        self.assert_one_welcome_email()
         self.assertEqual(self.log().status, "processed")
 
     def test_late_failure_does_not_overwrite_a_processed_event(self):
@@ -155,7 +161,7 @@ class CheckoutCompletedTests(WebhookTestCase):
                 self.assertEqual(self.plan(), "FREE")
                 self.assertEqual(self.log(event_id).status, "failed")
         self.assertFalse(Subscription.objects.exists())
-        self.welcome_email.assert_not_called()
+        self.assertFalse(OutboxTask.objects.exists())
 
     def test_null_metadata_is_accepted(self):
         event = checkout_event("evt_1", self.org, metadata=None, client_reference_id=None)

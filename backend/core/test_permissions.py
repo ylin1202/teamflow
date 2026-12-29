@@ -1,5 +1,3 @@
-from unittest.mock import patch
-
 from django.contrib.auth import get_user_model
 from rest_framework.test import APITestCase
 
@@ -9,6 +7,7 @@ from core.models import (
     OrganizationInvitation,
     OrganizationMember,
     OrganizationRole,
+    OutboxTask,
     Project,
     Task,
 )
@@ -143,15 +142,12 @@ class InvitationRoleTests(TenantTestCase):
         super().setUp()
         # These tests are about roles, not the FREE member limit.
         Organization.objects.filter(id=self.org.id).update(plan="PRO")
-        patcher = patch("core.views.organization.send_invitation_email_task.delay")
-        self.delay = patcher.start()
-        self.addCleanup(patcher.stop)
 
     def test_admin_cannot_invite_an_owner(self):
         response = self.call(self.admin, "post", self.url, {"email": "new@example.com", "role": "OWNER"})
         self.assertEqual(response.status_code, 403)
         self.assertFalse(OrganizationInvitation.objects.exists())
-        self.delay.assert_not_called()
+        self.assertFalse(OutboxTask.objects.exists())
 
     def test_admin_cannot_raise_an_invitation_to_owner(self):
         created = self.call(self.admin, "post", self.url, {"email": "new@example.com", "role": "MEMBER"})
