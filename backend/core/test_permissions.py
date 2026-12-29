@@ -172,6 +172,24 @@ class InvitationRoleTests(TenantTestCase):
             response = self.call(user, "post", self.url, {"email": "new@example.com"})
             self.assertEqual(response.status_code, 403)
 
+    def test_responses_never_contain_the_token(self):
+        created = self.call(self.admin, "post", self.url, {"email": "new@example.com", "role": "MEMBER"})
+        self.assertEqual(created.status_code, 201)
+        detail = f"{self.url}{created.data['id']}/"
+        responses = {
+            "create": created,
+            "list": self.call(self.member, "get", self.url),
+            "retrieve": self.call(self.member, "get", detail),
+            "update": self.call(self.admin, "patch", detail, {"role": "ADMIN"}),
+            "send again": self.call(self.admin, "post", self.url, {"email": "new@example.com"}),
+        }
+        for name, response in responses.items():
+            with self.subTest(name):
+                self.assertIn(response.status_code, (200, 201))
+                self.assertContains(response, "new@example.com", status_code=response.status_code)
+                self.assertNotContains(response, "token", status_code=response.status_code)
+                self.assertNotIn(OrganizationInvitation.objects.get().token, response.content.decode())
+
     def test_admin_cannot_demote_an_owner_through_an_invitation(self):
         response = self.call(self.admin, "post", self.url, {"email": self.owner.email, "role": "MEMBER"})
         self.assertEqual(response.status_code, 400)

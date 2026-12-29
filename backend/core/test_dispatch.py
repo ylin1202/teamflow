@@ -4,6 +4,7 @@ Publishing is not mocked: the outbox relay sends to Celery's in-memory broker, t
 message is read back from the queue, and the task is then run with exactly the
 arguments it was sent.
 """
+import re
 from datetime import timedelta
 from unittest.mock import patch
 
@@ -93,7 +94,15 @@ class DispatchTests(TransactionTestCase):
 
         self.run_task(tasks[0])
         self.assertEqual(mail.outbox[0].to, ["new@example.com"])
-        self.assertIn(OrganizationInvitation.objects.get().token, mail.outbox[0].body)
+        link = re.search(r"http\S+/invite/accept\?token=(\S+)", mail.outbox[0].body)
+
+        # The link in the email is the only place with the token, so it has to work.
+        invited = User.objects.create_user(username="n", email="new@example.com", password="x")
+        client = APIClient()
+        client.force_authenticate(user=invited)
+        response = client.post("/api/accept-invitation/", {"token": link[1]}, format="json")
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(OrganizationMember.objects.filter(organization=self.org, user=invited).exists())
 
     def test_rejected_invitation_queues_nothing(self):
         self.assertEqual(self.invite("").status_code, 400)
