@@ -92,6 +92,12 @@ class Organization(BaseModel):
     def __str__(self):
         return f"{self.name} [{self.plan}]"
 
+    @property
+    def current_plan(self) -> str:
+        """The plan that limits are based on: the subscription's, else the cached one."""
+        subscription = Subscription.objects.filter(organization=self).first()
+        return ((subscription and subscription.plan) or self.plan or "FREE").upper()
+
 
 # Organization RBAC Roles and Membership
 class OrganizationRole(models.TextChoices):

@@ -206,6 +206,35 @@ class CheckoutCompletedTests(WebhookTestCase):
         self.assertEqual(self.plan(), "PRO")
 
 
+class PlanOrderTests(WebhookTestCase):
+    def pay(self, event_id, price_id):
+        self.list_line_items.return_value = line_items(price_id)
+        return post_webhook(checkout_event(event_id, self.org))
+
+    def test_late_pro_payment_does_not_downgrade_enterprise(self):
+        self.assertEqual(self.pay("evt_enterprise", ENTERPRISE).status_code, 200)
+        self.assertEqual(self.pay("evt_pro", PRO).status_code, 200)
+
+        self.assertEqual(self.plan(), "ENTERPRISE")
+        subscription = Subscription.objects.get(organization=self.org)
+        self.assertEqual((subscription.plan, subscription.stripe_price_id), ("ENTERPRISE", ENTERPRISE))
+        # Processed, so Stripe stops retrying; no second "you have been upgraded" email.
+        self.assertEqual(self.log("evt_pro").status, "processed")
+        self.assert_one_welcome_email()
+
+    def test_enterprise_without_a_subscription_row_is_not_downgraded(self):
+        Organization.objects.filter(id=self.org.id).update(plan="ENTERPRISE")
+        self.assertEqual(self.pay("evt_pro", PRO).status_code, 200)
+        self.assertEqual(self.plan(), "ENTERPRISE")
+        self.assertFalse(OutboxTask.objects.exists())
+
+    def test_pro_can_still_upgrade_to_enterprise(self):
+        self.pay("evt_pro", PRO)
+        self.pay("evt_enterprise", ENTERPRISE)
+        self.assertEqual(self.plan(), "ENTERPRISE")
+        self.assertEqual(Subscription.objects.get(organization=self.org).plan, "ENTERPRISE")
+
+
 class PaymentFailedTests(WebhookTestCase):
     def test_null_last_payment_error(self):
         for number, error in enumerate((None, {}, {"message": "Card declined"})):
@@ -242,3 +271,20 @@ class CheckoutSessionTests(WebhookTestCase):
         create.assert_not_called()
         for price_id in (PRO, ENTERPRISE):
             self.assertEqual(self.checkout(price_id).status_code, 200)
+
+    def test_same_or_lower_plans_cannot_be_bought(self):
+        create = self.start_patch("stripe.checkout.Session.create")
+        create.return_value.url = "https://checkout.stripe.test/session"
+        subscription = Subscription.objects.create(organization=self.org)
+        for current, price_id, expected in (
+            ("PRO", PRO, 400),
+            ("PRO", ENTERPRISE, 200),
+            ("ENTERPRISE", PRO, 400),
+            ("ENTERPRISE", ENTERPRISE, 400),
+        ):
+            with self.subTest(current=current, price_id=price_id):
+                create.reset_mock()
+                subscription.plan = current
+                subscription.save()
+                self.assertEqual(self.checkout(price_id).status_code, expected)
+                self.assertEqual(create.called, expected == 200)
