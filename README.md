@@ -1,5 +1,7 @@
 # Teamflow
 
+[![CI](https://github.com/ylin1202/teamflow/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/ylin1202/teamflow/actions/workflows/ci.yml)
+
 This project is a full-stack, multi-tenant team collaboration and project management SaaS platform. It uses a modern distributed microservices architecture — a Next.js (App Router) + NextAuth frontend, and a backend built on Django REST Framework, RabbitMQ + Celery for asynchronous task queues, Redis for distributed caching/locking, and MySQL as the relational database. It natively implements UUIDv7 index optimization, row-level multi-tenant isolation, a simulated Stripe one-time-purchase and quota control system, and a webhook service backed by Redis distributed anti-concurrency locks with database-level idempotency checks.
 
 ## Highlights
@@ -336,6 +338,8 @@ docker compose exec web python manage.py migrate
 docker compose -f docker-compose.test.yml run --rm tests
 docker compose -f docker-compose.test.yml down
 ```
+
+[GitHub Actions](.github/workflows/ci.yml) runs the same command and the frontend type check on every pull request and on every push to `master`. It needs no secrets.
 
 **Access service endpoints**
 
