@@ -1,0 +1,33 @@
+{
+  "variant": "rowlock-async",
+  "run": 1,
+  "commit": "b3b33a7",
+  "patch": null,
+  "request_delay": "none",
+  "worker_email": "local SMTP test server, no added delay",
+  "host_load_before": {
+    "load_average": "{ 3.48 2.68 2.90 }",
+    "cpu_percent_outside_docker": 109.9,
+    "busiest_process_percent": 31.0
+  },
+  "started": "2026-12-29T09:21:18+00:00",
+  "vus": 30,
+  "duration": "20s",
+  "sleep_s": 0.05,
+  "payload": {
+    "email": "bench_test@example.com",
+    "role": "MEMBER"
+  },
+  "celery_concurrency": 14,
+  "warm_up_requests": 10,
+  "requests": 4153,
+  "requests_per_s": 206.26,
+  "avg_ms": 94.6,
+  "p95_ms": 120.96,
+  "error_rate": 0,
+  "max_backlog": 0,
+  "max_outbox_backlog": 0,
+  "drain_s": 0,
+  "worker_tasks_done": 4163,
+  "smtp_messages": 4163
+}

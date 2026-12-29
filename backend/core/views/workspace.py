@@ -1,3 +1,4 @@
+from django.db import transaction
 from rest_framework import status, permissions
 from rest_framework.response import Response
 
@@ -11,26 +12,28 @@ from core.views.billing import PLAN_PROJECT_LIMITS
 class ProjectViewSet(TenantBaseViewSet):
     """
     Workspace Project ViewSet:
-    - MEMBER+: List, retrieve, create, and update projects.
-    - ADMIN/OWNER: Delete projects.
+    - MEMBER+: List, retrieve, and create projects.
+    - ADMIN/OWNER: Update and delete projects.
     """
     queryset = Project.objects.all()
     serializer_class = ProjectSerializer
 
     def get_permissions(self):
-        if self.action == "destroy":
+        if self.action in ["update", "partial_update", "destroy"]:
             return [permissions.IsAuthenticated(), IsOrganizationAdmin()]
         return [permissions.IsAuthenticated(), IsOrganizationMember()]
 
     def get_queryset(self):
         return super().get_queryset().order_by("-updated_at")
 
+    @transaction.atomic
     def create(self, request, *args, **kwargs):
         org_id = request.headers.get("X-Organization-ID")
         if not org_id:
             return Response({"detail": "Missing X-Organization-ID header."}, status=status.HTTP_400_BAD_REQUEST)
 
-        org = Organization.objects.filter(id=org_id).first()
+        # Locked until the project is saved, so concurrent requests are counted one by one.
+        org = Organization.objects.select_for_update().filter(id=org_id).first()
         if not org:
             return Response({"detail": "Organization not found."}, status=status.HTTP_404_NOT_FOUND)
 

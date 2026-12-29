@@ -93,6 +93,32 @@ services:
       rabbitmq:
         condition: service_started
 
+  # Outbox Relay (publishes queued tasks from MySQL to RabbitMQ)
+  outbox_relay:
+    build: ./backend
+    container_name: saas_outbox_relay
+    command: python manage.py run_outbox_relay
+    restart: always
+    volumes:
+      - ./backend:/app
+    env_file:
+      - ./backend/.env
+    environment:
+      - MYSQL_HOST=db
+      - MYSQL_DATABASE=${MYSQL_DATABASE}
+      - MYSQL_USER=${MYSQL_USER}
+      - MYSQL_PASSWORD=${MYSQL_PASSWORD}
+      - REDIS_URL=redis://redis:6379/0
+      - RABBITMQ_HOST=rabbitmq
+      - CELERY_BROKER_URL=amqp://${RABBITMQ_DEFAULT_USER}:${RABBITMQ_DEFAULT_PASS}@rabbitmq:5672//
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+      rabbitmq:
+        condition: service_started
+
   # Next.js
   frontend:
     build: ./frontend

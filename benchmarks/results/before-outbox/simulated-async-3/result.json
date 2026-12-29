@@ -1,0 +1,27 @@
+{
+  "group": "simulated",
+  "mode": "async",
+  "run": 3,
+  "started": "2026-12-29T08:32:46+00:00",
+  "email": "simulated delay (sleep), no SMTP",
+  "email_delay_ms": 800,
+  "vus": 30,
+  "duration": "20s",
+  "sleep_s": 0.05,
+  "payload": {
+    "email": "bench_test@example.com",
+    "role": "MEMBER"
+  },
+  "celery_concurrency": 14,
+  "warm_up_requests": 10,
+  "requests": 4380,
+  "requests_per_s": 217.76,
+  "avg_ms": 87.0,
+  "p95_ms": 116.64,
+  "error_rate": 0,
+  "max_backlog": 4016,
+  "max_outbox_backlog": 0,
+  "drain_s": 235.9,
+  "worker_tasks_done": 4390,
+  "smtp_messages": null
+}

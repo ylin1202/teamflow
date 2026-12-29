@@ -127,6 +127,7 @@ class SubscriptionStatus(models.TextChoices):
     CANCELED = "canceled", _("Canceled")
     CANCELING = "canceling", _("Canceling at Period End")
     INCOMPLETE = "incomplete", _("Incomplete")
+    UNPAID = "unpaid", _("Unpaid")
 
 
 # Subscription Plan Tier Choices
@@ -139,7 +140,7 @@ class SubscriptionPlan(models.TextChoices):
 # Organization Subscription & Quotas
 class Subscription(BaseModel):
     """
-    Tracks Stripe subscription metadata and project quota limits per organization.
+    Tracks Stripe subscription metadata per organization. Limits follow from the plan.
     """
     organization = models.OneToOneField(
         Organization, on_delete=models.CASCADE, related_name="subscription"
@@ -165,9 +166,6 @@ class Subscription(BaseModel):
         choices=SubscriptionStatus.choices, 
         default=SubscriptionStatus.ACTIVE
     )
-    
-    # Quota Limits (Free: 5, Pro: 25, Enterprise: 150)
-    max_projects = models.IntegerField(default=5, help_text="Maximum allowed projects for this plan")
     
     current_period_start = models.DateTimeField(null=True, blank=True)
     current_period_end = models.DateTimeField(null=True, blank=True)
@@ -209,6 +207,24 @@ class StripeEventLog(BaseModel):
     def __str__(self):
         return f"{self.event_id} - {self.type} ({self.status})"
     
+
+# Transactional Outbox
+class OutboxTask(BaseModel):
+    """
+    A Celery task waiting to be published. It is written in the same transaction as
+    the data it belongs to. The relay sets sent_at once RabbitMQ has confirmed it.
+    """
+    task_name = models.CharField(max_length=255)
+    kwargs = models.JSONField(default=dict)
+    sent_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "saas_outbox_task"
+        indexes = [models.Index(fields=["sent_at", "created_at"], name="outbox_pending_idx")]
+
+    def __str__(self):
+        return f"{self.task_name} ({self.id})"
+
 
 # Workspace Project Model
 class Project(BaseModel):

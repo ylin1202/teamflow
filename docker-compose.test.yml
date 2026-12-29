@@ -1,0 +1,53 @@
+# Isolated stack for the backend test suite. Uses its own project name, no
+# published ports and tmpfs storage, so it never touches the development data.
+#
+#   docker compose -f docker-compose.test.yml run --rm tests
+#   docker compose -f docker-compose.test.yml down
+name: teamflow-test
+
+services:
+  db:
+    image: mysql:8.0
+    command: --max-connections=400
+    environment:
+      MYSQL_ROOT_PASSWORD: test-only
+    tmpfs:
+      - /var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-ptest-only"]
+      interval: 2s
+      timeout: 5s
+      retries: 60
+
+  redis:
+    image: redis:7-alpine
+    command: redis-server --save "" --appendonly no
+
+  tests:
+    build: ./backend
+    command: python manage.py test
+    volumes:
+      - ./backend:/app
+    environment:
+      DEBUG: "False"
+      SECRET_KEY: test-only
+      MYSQL_HOST: db
+      MYSQL_DATABASE: teamflow
+      MYSQL_USER: root
+      MYSQL_PASSWORD: test-only
+      REDIS_URL: redis://redis:6379/0
+      # Closed port on purpose: a test that forgets to fake the broker fails
+      # instead of queueing a real task.
+      RABBITMQ_HOST: 127.0.0.1
+      RABBITMQ_PORT: "1"
+      STRIPE_SECRET_KEY: sk_test_not_a_real_key
+      STRIPE_WEBHOOK_SECRET: whsec_test_only
+      STRIPE_PRICE_PRO: price_test_pro
+      STRIPE_PRICE_ENTERPRISE: price_test_enterprise
+      EMAIL_HOST: 127.0.0.1
+      EMAIL_PORT: "1"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started

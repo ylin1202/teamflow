@@ -1,0 +1,27 @@
+{
+  "group": "smtp",
+  "mode": "async",
+  "run": 1,
+  "started": "2026-12-29T08:38:16+00:00",
+  "email": "local SMTP test server",
+  "email_delay_ms": 300,
+  "vus": 30,
+  "duration": "20s",
+  "sleep_s": 0.05,
+  "payload": {
+    "email": "bench_test@example.com",
+    "role": "MEMBER"
+  },
+  "celery_concurrency": 14,
+  "warm_up_requests": 10,
+  "requests": 4396,
+  "requests_per_s": 218.42,
+  "avg_ms": 86.55,
+  "p95_ms": 113.21,
+  "error_rate": 0,
+  "max_backlog": 3486,
+  "max_outbox_backlog": 0,
+  "drain_s": 81.5,
+  "worker_tasks_done": 4406,
+  "smtp_messages": 4406
+}

@@ -1,4 +1,3 @@
-import json
 import stripe
 import logging
 
@@ -12,8 +11,8 @@ from rest_framework.views import APIView
 from rest_framework.response import Response
 
 from core.models import Organization, Subscription, Project
-from core.permissions import IsOrganizationOwner
-from core.services.stripe_service import StripeWebhookService
+from core.permissions import IsOrganizationMember, IsOrganizationOwner
+from core.services.stripe_service import EventInProgress, StripeWebhookService
 
 # Project creation limits per subscription plan
 PLAN_PROJECT_LIMITS = {
@@ -35,34 +34,29 @@ def stripe_webhook_view(request):
     """
     payload = request.body
     sig_header = request.META.get("HTTP_STRIPE_SIGNATURE")
-    endpoint_secret = getattr(settings, "STRIPE_WEBHOOK_SECRET", None)
+    endpoint_secret = settings.STRIPE_WEBHOOK_SECRET
 
-    event = None
+    # 1. Signature Verification. There is no fallback, also not in DEBUG: an unsigned
+    # event could grant a paid plan.
+    if not endpoint_secret:
+        logger.error("[Webhook Error] STRIPE_WEBHOOK_SECRET is not configured.")
+        return HttpResponse(status=500)
 
-    # 1. Signature Verification
     try:
-        if endpoint_secret:
-            event = stripe.Webhook.construct_event(payload, sig_header, endpoint_secret)
-        else:
-            event = json.loads(payload)
-            logger.warning("[Webhook Warning] No STRIPE_WEBHOOK_SECRET found, parsed raw JSON.")
-
-    except ValueError as e:
-        logger.error(f"[Webhook Error] Invalid Payload: {e}")
+        event = stripe.Webhook.construct_event(payload, sig_header, endpoint_secret)
+    except (ValueError, stripe.SignatureVerificationError) as e:
+        logger.error(f"[Webhook Error] Invalid payload or signature: {e}")
         return HttpResponse(status=400)
-
-    except stripe.error.SignatureVerificationError as e:
-        if settings.DEBUG:
-            event = json.loads(payload)
-            logger.warning("[DEBUG Mode] Signature verification failed, falling back to raw JSON for local testing.")
-        else:
-            logger.error(f"[Webhook Error] Signature Verification Failed: {e}")
-            return HttpResponse(status=400)
 
     # 2. Delegate to Service Layer (Handles Redis distributed locks and DB idempotency)
     try:
-        StripeWebhookService.handle_event(event)
+        if not StripeWebhookService.handle_event(event):
+            return JsonResponse({"error": "Event has no id"}, status=400)
         return JsonResponse({"status": "success"}, status=200)
+    except EventInProgress as e:
+        # Not a 2xx on purpose: if the other worker dies, Stripe has to send this again.
+        logger.warning(f"[Webhook] {e}")
+        return JsonResponse({"error": "Event is being processed, retry later"}, status=409)
     except Exception as e:
         logger.error(f"[Webhook Error] Service Exception: {e}", exc_info=True)
         return JsonResponse({"error": "Internal server error"}, status=500)
@@ -90,6 +84,9 @@ class CreateCheckoutSessionView(APIView):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
+        if not isinstance(price_id, str) or price_id not in StripeWebhookService.PRICE_MAP:
+            return Response({"detail": "Unknown price_id."}, status=status.HTTP_400_BAD_REQUEST)
+
         try:
             frontend_url = getattr(settings, "FRONTEND_URL", "http://localhost:3000")
             
@@ -113,7 +110,7 @@ class SubscriptionStatusView(APIView):
     """
     Retrieves current workspace subscription status and quota tier metadata.
     """
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, IsOrganizationMember]
 
     def get(self, request):
         org_id = request.headers.get("X-Organization-ID")
@@ -140,7 +137,7 @@ class ProjectQuotaUsageView(APIView):
     """
     Returns current project creation count and maximum allowed quota for the workspace.
     """
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, IsOrganizationMember]
 
     def get(self, request):
         org_id = request.headers.get("X-Organization-ID")

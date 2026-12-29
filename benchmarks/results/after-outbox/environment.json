@@ -1,0 +1,30 @@
+{
+  "commit": "977a67b5b14c4f5a437a220f08fed9f7ecb4ed44",
+  "uncommitted_changes": [],
+  "outbox": true,
+  "host": {
+    "cpu": "Apple M3 Max",
+    "logical_cpus": 14,
+    "ram_gb": 36.0,
+    "os": "macOS-26.6.2-arm64-arm-64bit-Mach-O"
+  },
+  "docker": {
+    "cpus": 14,
+    "ram_gb": 7.7,
+    "version": "28.0.4",
+    "limits_per_container": "none"
+  },
+  "k6": "k6 v2.1.0 (commit/devel, go1.26.4, darwin/arm64)",
+  "k6_location": "host",
+  "web_server": "manage.py runserver: 1 process, 1 thread per connection, DEBUG=True",
+  "celery_worker_containers": 1,
+  "other_containers_running": [
+    "cpu=0.06% mem=202.7MiB / 7.653GiB",
+    "cpu=1.77% mem=116MiB / 7.653GiB",
+    "cpu=0.00% mem=107MiB / 7.653GiB",
+    "cpu=0.75% mem=19.24MiB / 7.653GiB",
+    "cpu=0.28% mem=179MiB / 7.653GiB",
+    "cpu=0.82% mem=206.8MiB / 7.653GiB",
+    "cpu=0.00% mem=0B / 0B"
+  ]
+}

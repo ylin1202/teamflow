@@ -1,0 +1,19 @@
+diff --git a/backend/core/views/organization.py b/backend/core/views/organization.py
+index d0bc479..c042122 100644
+--- a/backend/core/views/organization.py
++++ b/backend/core/views/organization.py
+@@ -1,4 +1,5 @@
+ import secrets
++import time
+ from datetime import timedelta
+ 
+ from django.conf import settings
+@@ -148,6 +149,8 @@ class OrganizationInvitationViewSet(viewsets.ModelViewSet):
+         frontend_url = getattr(settings, "FRONTEND_URL", "http://localhost:3000")
+         accept_url = f"{frontend_url}/invite/accept?token={invitation.token}"
+ 
++        time.sleep(0.8)
++
+         send_invitation_email_task.delay(
+             email=email,
+             organization_name=invitation.organization.name,

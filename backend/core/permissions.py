@@ -1,4 +1,6 @@
-from rest_framework import permissions
+import uuid
+
+from rest_framework import exceptions, permissions
 from core.models import OrganizationMember, OrganizationRole
 
 class HasOrganizationRole(permissions.BasePermission):
@@ -13,8 +15,12 @@ class HasOrganizationRole(permissions.BasePermission):
 
         # Extract org_id from URL kwargs or request headers
         org_id = view.kwargs.get("org_id") or request.headers.get("X-Organization-ID")
-        if not org_id:
-            return False
+        try:
+            uuid.UUID(str(org_id))
+        except ValueError:
+            raise exceptions.ValidationError(
+                {"detail": "A valid X-Organization-ID header is required."}
+            )
 
         # Query the user's membership and role in the specified organization
         membership = OrganizationMember.objects.filter(
@@ -52,3 +58,9 @@ class IsOrganizationOwner(HasOrganizationRole):
     allowed_roles = [
         OrganizationRole.OWNER
     ]
+
+
+def ensure_can_assign_role(membership, role):
+    """Only an Owner may hand out the OWNER role."""
+    if role == OrganizationRole.OWNER and membership.role != OrganizationRole.OWNER:
+        raise exceptions.PermissionDenied("Only a Workspace Owner can grant the OWNER role.")

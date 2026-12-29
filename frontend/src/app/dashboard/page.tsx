@@ -36,8 +36,8 @@ export default function DashboardPage() {
   const [editDesc, setEditDesc] = useState("");
   const [isUpdating, setIsUpdating] = useState(false);
 
-  // Only OWNER or ADMIN can delete projects (MEMBER cannot delete)
-  const canDelete = currentOrg?.role === "OWNER" || currentOrg?.role === "ADMIN";
+  // Only OWNER or ADMIN can edit or delete projects
+  const canManageProjects = currentOrg?.role === "OWNER" || currentOrg?.role === "ADMIN";
 
   // Fetch project list and usage quota concurrently
   const fetchData = useCallback(async () => {
@@ -256,16 +256,18 @@ export default function DashboardPage() {
                       {project.id}
                     </span>
 
-                    {/* Edit button (Accessible by all roles) */}
-                    <button
-                      onClick={(e) => handleOpenEdit(project, e)}
-                      className="text-xs font-medium text-gray-600 hover:text-blue-600 px-2 py-1 rounded hover:bg-gray-100 transition"
-                    >
-                      Edit
-                    </button>
+                    {/* Edit button (Only visible to Admin / Owner) */}
+                    {canManageProjects && (
+                      <button
+                        onClick={(e) => handleOpenEdit(project, e)}
+                        className="text-xs font-medium text-gray-600 hover:text-blue-600 px-2 py-1 rounded hover:bg-gray-100 transition"
+                      >
+                        Edit
+                      </button>
+                    )}
 
                     {/* Delete button (Only visible to Admin / Owner) */}
-                    {canDelete && (
+                    {canManageProjects && (
                       <button
                         onClick={(e) => handleDeleteProject(project.id, e)}
                         className="text-xs font-medium text-red-600 hover:text-red-800 px-2 py-1 rounded hover:bg-red-50 transition"

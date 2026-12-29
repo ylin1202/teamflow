@@ -13,19 +13,25 @@ https://docs.djangoproject.com/en/6.0/ref/settings/
 import os
 from pathlib import Path
 
+from django.core.exceptions import ImproperlyConfigured
+
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 
-DEBUG = os.getenv('DEBUG', 'True').lower() == 'true'
+# Off unless it is turned on explicitly
+DEBUG = os.getenv('DEBUG', 'False').lower() == 'true'
 
-# Quick-start development settings - unsuitable for production
-# See https://docs.djangoproject.com/en/6.0/howto/deployment/checklist/
+SECRET_KEY = os.getenv('SECRET_KEY', '')
+if DEBUG:
+    SECRET_KEY = SECRET_KEY or 'local-development-only'
+elif not SECRET_KEY or SECRET_KEY.startswith('django-insecure-'):
+    # The second check also catches the key that used to be committed in this file.
+    raise ImproperlyConfigured('SECRET_KEY must be set to a private value when DEBUG is off.')
 
-# SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = 'django-insecure-m4e)-=jiuki(o#s82j(ltb2(+@8ouu+&@_4111r^h89uz7f9tm'
-
-# Allow localhost, 127.0.0.1, Docker container service names, and wildcards
-ALLOWED_HOSTS = ['localhost', '127.0.0.1', 'web', 'saas_django', '*']
+# Comma-separated host names
+ALLOWED_HOSTS = [
+    host.strip() for host in os.getenv('ALLOWED_HOSTS', 'localhost,127.0.0.1').split(',') if host.strip()
+]
 
 # Application definition
 
@@ -246,6 +252,9 @@ RABBITMQ_PORT = os.getenv('RABBITMQ_PORT', '5672')
 
 # RabbitMQ Broker URL (AMQP Protocol)
 CELERY_BROKER_URL = f'amqp://{RABBITMQ_USER}:{RABBITMQ_PASS}@{RABBITMQ_HOST}:{RABBITMQ_PORT}//'
+
+# Wait until RabbitMQ confirms a message, so the outbox never drops one that was not accepted
+CELERY_BROKER_TRANSPORT_OPTIONS = {'confirm_publish': True}
 
 # Use Redis as the Task Result Backend
 CELERY_RESULT_BACKEND = REDIS_URL

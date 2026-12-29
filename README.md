@@ -7,8 +7,8 @@ This project is a full-stack, multi-tenant team collaboration and project manage
 * **Multi-Tenant Architecture**: Complete row-level tenant data isolation and automatic routing based on the `X-Organization-ID` header.
 * **High-Performance UUIDv7 Keys**: All tables use time-ordered UUIDv7 primary keys, balancing B-Tree index write performance with non-enumerable security.
 * **Stripe Billing & Quota Engine**: Integrates Stripe Checkout one-time purchase plans (test environment), dynamically validating project and member quota limits per plan.
-* **Distributed Webhook Resilience**: Combines Redis distributed locks with a `StripeEventLog` database table for dual-layer idempotency protection, preventing payment race conditions.
-* **Asynchronous Queue**: Uses RabbitMQ as the message broker driving Celery workers to asynchronously process team invitation emails and subscription upgrade notifications, with exponential backoff retry.
+* **Distributed Webhook Resilience**: Combines Redis distributed locks with a `StripeEventLog` database table for dual-layer idempotency protection: the lock limits concurrent work, and a locked, re-checked database row guarantees that an event is applied once.
+* **Asynchronous Queue**: Uses RabbitMQ as the message broker driving Celery workers to asynchronously process team invitation emails and subscription upgrade notifications, with up to 3 retries at a fixed 60-second delay. Emails are queued through a transactional outbox, so a RabbitMQ outage delays them but does not lose them (at-least-once delivery).
 * **Granular RBAC Security**: OWNER / ADMIN / MEMBER role hierarchy protecting team assets.
 * **Decoupled Markdown Specs & Kanban**: Modular task board and a real-time technical spec document rendering/editing module.
 * **Dockerized Microservices**: Fully containerized orchestration of MySQL, Redis, RabbitMQ, Celery Worker, Django, and Next.js.
@@ -71,6 +71,8 @@ This project is a full-stack, multi-tenant team collaboration and project manage
 
 Checkout sessions can only be created by an organization Owner. After payment completes, the backend verifies the signature via the Stripe webhook secret, then uses a Redis distributed lock combined with the `StripeEventLog` table to guarantee event idempotency, preventing duplicate plan upgrades or task dispatches. Notifications are finally sent asynchronously via Celery.
 
+An event is acknowledged with 200 only once it is `PROCESSED`. If another worker holds the lock, Stripe gets 409; if the Stripe API fails, the price is unknown or no organization matches the payment, the event is marked `FAILED` and Stripe gets 500. Stripe then delivers the event again. Events without a valid Stripe signature are always rejected, also in `DEBUG`.
+
 ```
          Stripe Event Trigger (e.g. checkout.session.completed)
                                 │
@@ -84,11 +86,16 @@ Checkout sessions can only be created by an organization Owner. After payment co
                                 │
                                 ▼
                  Event Idempotency & Replay Check
-                     (StripeEventLog exists?)
+                (StripeEventLog row locked, status
+                      already PROCESSED?)
                                 │
                                 ▼
                  MySQL 8.0 Subscription Update
-                  (Update Plan, Quota & Status)
+             (Update Plan, Quota & Status, and store
+              the email task in saas_outbox_task)
+                                │
+                                ▼
+                 Outbox Relay (after the commit)
                                 │
                                 ▼
                      RabbitMQ (AMQP Protocol)
@@ -104,32 +111,72 @@ Checkout sessions can only be created by an organization Owner. After payment co
 
 For high-latency third-party I/O (such as SMTP handshakes and email delivery), the system decouples this work from the synchronous HTTP request-response cycle by offloading it to Celery workers.
 
-Benchmarked with k6 in the same Docker environment (simulating 30 concurrent virtual users continuously hitting `/api/invitations/` for 20 seconds):
+### Measured results
 
-| **Metric** | **Before: Synchronous Blocking I/O** | **After: Celery + RabbitMQ Async Decoupling** | **Improvement** |
-|-----------------------|-------------------------------------------:|----------------------------------------:|------------------|
-| **Average Latency** | 836.73 ms | 73.20 ms | **91.3% reduction** |
-| **P95 Tail Latency** | 856.99 ms | 111.20 ms | **87.0% reduction** |
-| **Throughput** | 33.06 req/s | 242.43 req/s | **7.33x increase (+633%)** |
-| **Total Requests Processed** | 690 | 4,868 | **7.05x increase** |
-| **Success Rate** | 100% | 100% | **Zero errors maintained** |
+All numbers come from [`stress_test.js`](benchmarks/stress_test.js): 30 k6 virtual users posting to `/api/invitations/` for 20 seconds, on one Apple M3 Max with Docker Desktop. The web server is Django's development server, `runserver`, so they do not predict production capacity. Unless noted otherwise, values are medians and no request failed. Conditions, every single run and the limits are in [`benchmarks/README.md`](benchmarks/README.md).
+
+**Original code, simulated delay of 800 ms.** The first test and its repetition with the same k6 load on commit `1495a74`. In the repetition, sync is that commit plus `time.sleep(0.8)` in the request; this is **not real SMTP**.
+
+| Metric | First test: sync | First test: async | Change | Repeated: sync | Repeated: async | Change |
+|---|---:|---:|---:|---:|---:|---:|
+| Average latency | 836.73 ms | 73.20 ms | -91.3% | 853.59 ms | 74.85 ms | -91.2% |
+| **P95 latency** | 856.99 ms | 111.20 ms | **-87.0%** | 880.16 ms | 107.24 ms | **-87.8%** |
+| **Throughput** | 33.06 req/s | 242.43 req/s | **7.33x** | 33.04 req/s | 239.18 req/s | **7.24x** |
+| Requests in 20 s | 690 | 4,868 | 7.05x | 673 | 4,804 | 7.14x |
+| Successful requests | 100% | 100% | | 100% | 100% | |
+
+* **First test**: a single result whose raw output and exact commit were not kept, so it cannot be verified. A `time.sleep(0.8)` left in the code suggests that its sync version also used a simulated delay.
+* **Repeated**: medians of 5 runs per version. Script: [`run_original.py`](benchmarks/run_original.py), raw k6 JSON: [`original-1495a74`](benchmarks/results/original-1495a74).
+
+Later commits check more on every invitation and are slower. In the same session `b3b33a7` reached 208.02 req/s; 5.8% of the throughput is the price of locking the Organization row, which keeps concurrent invitations within the member limit.
+
+The next two groups compare later commits, 3 runs each, with [`run.py`](benchmarks/run.py). Here the worker also waits for the delay on every email, so do not compare them directly with the table above.
+
+**Before and after the outbox, simulated delay of 800 ms** (`runserver`). The email is replaced by a `sleep`; this is **not real SMTP**.
+
+| Version | Average | P95 | Throughput | P95 vs. sync | Throughput vs. sync | Time to clear the queue |
+|---|---:|---:|---:|---:|---:|---:|
+| Sync (`b3b33a7`) | 856.04 ms | 859.57 ms | 33.00 req/s | | | |
+| Async, before the outbox (`b3b33a7`) | 87.00 ms | 113.57 ms | 217.76 req/s | -86.8% | 6.6x | 236 s |
+| Async, with the outbox (`977a67b`) | 95.41 ms | 126.97 ms | 204.97 req/s | -85.2% | 6.2x | 222 s |
+
+**Before and after the outbox, local SMTP test server with a 300 ms delay** (`runserver`). A real SMTP conversation, but not a real mail provider.
+
+| Version | Average | P95 | Throughput | P95 vs. sync | Throughput vs. sync | Time to clear the queue |
+|---|---:|---:|---:|---:|---:|---:|
+| Sync (`b3b33a7`) | 336.85 ms | 355.78 ms | 77.16 req/s | | | |
+| Async, before the outbox (`b3b33a7`) | 86.55 ms | 113.21 ms | 218.42 req/s | -68.2% | 2.8x | 82 s |
+| Async, with the outbox (`977a67b`) | 101.86 ms | 138.06 ms | 196.39 req/s | -61.2% | 2.5x | 72 s |
+
+Raw data: [`before-outbox`](benchmarks/results/before-outbox) (commit `b3b33a7`, sync and async) and [`after-outbox`](benchmarks/results/after-outbox) (commit `977a67b`, async only, compared with the sync runs of `b3b33a7`).
+
+The improvement depends mainly on how slow the email is. Async makes the API respond sooner, not the emails arrive sooner: the worker still needs the time in the last column to finish after the load stops.
 
 ### Distributed Concurrency Protection & Idempotency Validation (Stripe Webhook Concurrency Guard)
 
 To defend against race conditions caused by payment gateway retries and transient network failures, the system combines a **Redis distributed lock (60s TTL)** with a **`StripeEventLog`** database status check:
 
-* **Stress & Boundary Testing**: Used 50 concurrent threads to send Stripe webhook events with the same `event_id` within the same millisecond.
+* **Test**: [`test_concurrency.py`](backend/core/test_concurrency.py) sends the same signed event from 50 threads, released together by a barrier, to the real webhook endpoint with real MySQL and Redis. Raw output: [`webhook-50-threads.txt`](benchmarks/results/webhook-50-threads.txt).
 * **Results**:
-  * **Redis Lock Interception**: Of 50 concurrent requests, **49 were precisely blocked by the Redis lock**, with only **1** acquiring the lock and proceeding to the database update.
-  * **Database Consistency**: The final `StripeEventLog` count was strictly maintained at `count = 1`, with no duplicate plan upgrades or redundant task dispatches.
-  * **Reliability Guarantee**: Achieved **100% idempotency (zero duplicate processing)** and atomic state transitions.
+  * **Redis lock**: While 1 request holds the lock and is still working, the other 49 are refused with 409, so Stripe retries them. Once the event is processed, retries get 200.
+  * **Database guarantee**: With the Redis lock disabled for all 50 threads, the event is still applied once.
+  * In both cases there is exactly 1 `StripeEventLog` row, 1 plan upgrade and 1 welcome email task.
+* The original code (`1495a74`) also sent only 1 welcome email in each of 10 rounds with 50 threads, but it relied on the Redis lock alone. Details and raw output: [`benchmarks/README.md`](benchmarks/README.md#webhook-with-50-threads-on-the-original-code).
+* The same file covers a lock that expires during processing and workers stopped with `SIGKILL`.
 
 ## Core Engineering Highlights
 
 ### Distributed Payment Protection & Idempotency Design
-* **Redis Distributed Lock**: A 60-second expiring lock prevents race conditions triggered by short-interval Stripe retries.
-* **Dual-Layer Idempotency Audit**: Before writing data, a `StripeEventLog` status check is performed; if already processed (`PROCESSED`), the event is safely skipped.
-* **Transactional Safety**: `transaction.atomic()` and `transaction.on_commit()` ensure consistency between tenant plan upgrades and Celery welcome-email dispatch.
+* **Redis Distributed Lock**: A 60-second lock per event keeps concurrent deliveries from doing the same work. Its value is a unique token, and a Lua compare-and-delete releases it, so a worker never removes a lock that has passed to another one.
+* **Database Guarantee**: The `StripeEventLog` row is locked with `select_for_update()` and its status is checked again in the same transaction as the upgrade. Even if the Redis lock expires, an event is applied once.
+* **Transactional Safety**: The plan change, the event status and the welcome email task are committed together. The Stripe API is called before the transaction starts.
+
+### Transactional Outbox (At-Least-Once Email)
+* The invitation API and the webhook write the email task to `saas_outbox_task` in the same transaction as their data. They never contact RabbitMQ, so an outage does not affect them.
+* `manage.py run_outbox_relay` publishes the tasks to RabbitMQ, where Celery picks them up. A task is marked as sent (`sent_at`) only after RabbitMQ confirms the message; otherwise it stays queued and is tried again.
+* Sent tasks are deleted after 7 days, because they contain email addresses and invitation links. Unsent tasks are never deleted.
+* Several relays can run at once: `select_for_update(skip_locked=True)` keeps two of them from taking the same task.
+* Delivery is **at-least-once**, not exactly-once. If a relay dies after publishing but before saving `sent_at`, or a worker dies after sending but before acknowledging, the email is sent twice.
 
 ### UUIDv7 Time-Ordered Primary Key Architecture
 * All models inherit from `BaseModel`, using `uuid6.uuid7()` as the default primary key — retaining the non-enumerable, distributed-safety benefits of traditional UUIDs while significantly reducing B-Tree index page splits thanks to time-ordering.
@@ -141,7 +188,7 @@ To defend against race conditions caused by payment gateway retries and transien
 * Free Tier: up to 5 projects, 3 team members.
 * Pro Plan: up to 25 projects, unlimited members.
 * Enterprise Plan: up to 150 projects, unlimited members.
-* Quota limits are automatically enforced when creating projects and sending invitations.
+* Quota limits are enforced when creating projects and sending invitations. The organization row is locked while counting, so concurrent requests cannot exceed the plan.
 
 ## Repository Structure
 
@@ -155,9 +202,11 @@ To defend against race conditions caused by payment gateway retries and transien
 │   │   ├── urls.py                       # Root URL routing
 │   │   └── wsgi.py                       # WSGI entry point
 │   ├── core/                             # SaaS core business logic
+│   │   ├── management/commands/
+│   │   │   └── run_outbox_relay.py       # Publishes queued tasks, purges sent ones
 │   │   ├── migrations/                   # Database migrations
 │   │   ├── services/                     # Domain service layer
-│   │   │   ├── __init__.py
+│   │   │   ├── outbox.py                 # Transactional outbox
 │   │   │   └── stripe_service.py         # Stripe distributed lock & payment logic
 │   │   ├── views/                        # API view layer
 │   │   │   ├── __init__.py               # View exports
@@ -169,14 +218,21 @@ To defend against race conditions caused by payment gateway retries and transien
 │   │   ├── __init__.py
 │   │   ├── admin.py                      # Django Admin configuration
 │   │   ├── apps.py                       # Core app config
-│   │   ├── decorators.py                 # Custom decorators
 │   │   ├── models.py                     # UUIDv7 tables, RBAC, StripeLog, etc.
 │   │   ├── permissions.py                # Tenant & role permission gatekeepers
 │   │   ├── serializers.py                # DRF serializers
 │   │   ├── signals.py                    # Auto team creation signal on registration
 │   │   ├── tasks.py                      # Invitation & welcome email Celery tasks
-│   │   └── tests.py                      # Backend test module
+│   │   ├── test_concurrency.py           # Webhook and quota races, killed workers
+│   │   ├── test_dispatch.py              # Outbox, RabbitMQ outage, task dispatch
+│   │   ├── test_permissions.py           # RBAC and cross-tenant tests
+│   │   ├── test_retry.py                 # Fixed 60-second email retry
+│   │   ├── test_settings.py              # Safe settings defaults
+│   │   ├── test_webhook.py               # Webhook locking and failure handling
+│   │   ├── testing.py                    # Test helpers
+│   │   └── tests.py                      # Quota and webhook basics
 │   ├── .dockerignore                     # Backend Docker ignore file
+│   ├── .env.example                      # Template for backend/.env
 │   ├── .env                              # Backend environment variables
 │   ├── db.sqlite3                        # Local SQLite dev database
 │   ├── Dockerfile                        # Backend Docker build file
@@ -219,6 +275,7 @@ To defend against race conditions caused by payment gateway retries and transien
 │   │   │   └── react-markdown.d.ts       # Markdown module types
 │   │   └── middleware.ts                 # Route guard middleware
 │   ├── .dockerignore                     # Frontend Docker ignore file
+│   ├── .env.example                      # Template for frontend/.env.local
 │   ├── .env.local                        # Frontend environment variables
 │   ├── .gitignore                        # Frontend Git ignore list
 │   ├── Dockerfile                        # Frontend Docker build file
@@ -230,7 +287,10 @@ To defend against race conditions caused by payment gateway retries and transien
 │   ├── postcss.config.mjs                # PostCSS / Tailwind config
 │   ├── README.md                         # Frontend module notes
 │   └── tsconfig.json                     # TypeScript configuration
+├── benchmarks/                           # k6 benchmark, local SMTP server, raw results
 ├── docker-compose.yml                    # Container service orchestration
+├── docker-compose.test.yml               # Isolated MySQL and Redis for the tests
+├── .env.example                          # Template for .env
 ├── .env                                  # Root global environment variables
 └── .gitignore                            # Root Git ignore list
 ```
@@ -242,6 +302,7 @@ To defend against race conditions caused by payment gateway retries and transien
 | **frontend** | `saas_frontend` | `3000:3000` | Next.js 15 frontend web app |
 | **web** | `saas_django` | `8000:8000` | Django REST Framework core API |
 | **celery_worker** | `saas_celery` | (internal network) | Persistent async email delivery & background task worker |
+| **outbox_relay** | `saas_outbox_relay` | (internal network) | Publishes queued email tasks from MySQL to RabbitMQ |
 | **rabbitmq** | `saas_rabbitmq` | `5672:5672` / `15672:15672` | RabbitMQ AMQP broker & web management console |
 | **redis** | `saas_redis` | `6379:6379` | Redis cache & Stripe distributed anti-concurrency lock |
 | **db** | `saas_mysql` | `3306:3306` | MySQL 8.0 relational database (with health checks) |
@@ -256,6 +317,8 @@ cp backend/.env.example backend/.env
 cp frontend/.env.example frontend/.env.local
 ```
 
+Replace the `change-me` values. The API does not start without a private `SECRET_KEY` unless `DEBUG=True`. The two Stripe price IDs must also match the ones in `frontend/src/app/dashboard/billing/page.tsx`.
+
 **Start all microservice containers**
 ```
 docker compose up -d --build
@@ -264,6 +327,12 @@ docker compose up -d --build
 **Run database migrations**
 ```
 docker compose exec web python manage.py migrate
+```
+
+**Run the backend tests** (isolated containers, real MySQL and Redis)
+```
+docker compose -f docker-compose.test.yml run --rm tests
+docker compose -f docker-compose.test.yml down
 ```
 
 **Access service endpoints**
@@ -282,6 +351,7 @@ docker compose exec web python manage.py migrate
 | **Send team invitations** | ✅ | ✅ | ❌ |
 | **Revoke unaccepted invitations** | ✅ | ✅ | ❌ |
 | **Remove team members** | ✅ | ✅ | ❌ |
+| **Change member roles** | ✅ | ✅ ¹ | ❌ |
 | **Create new project** | ✅ | ✅ | ✅ |
 | **View project list & details** | ✅ | ✅ | ✅ |
 | **Edit project name & description** | ✅ | ✅ | ❌ |
@@ -293,6 +363,8 @@ docker compose exec web python manage.py migrate
 | **Edit Markdown spec document** | ✅ | ✅ | ✅ |
 | **Delete Markdown spec document** | ✅ | ✅ | ❌ |
 
+¹ Only an Owner can grant the Owner role, by role change or invitation, or change another Owner.
+
 ## Protocols & API Reference
 
 ### Auth & Organization
@@ -302,6 +374,7 @@ docker compose exec web python manage.py migrate
 | `POST` | `/api/auth/google/` | Google OAuth login, returns a DRF token. |
 | `GET` | `/api/organizations/me/` | Get all workspaces the current user belongs to. |
 | `GET` | `/api/org-members/` | Get current workspace member list (requires `X-Organization-ID` header). |
+| `PATCH` | `/api/org-members/{id}/` | Change a member's role (Owner/Admin only). |
 | `DELETE` | `/api/org-members/{id}/` | Remove an organization member (Owner/Admin only). |
 | `GET` | `/api/invitations/` | Get pending invitations for the current workspace. |
 | `POST` | `/api/invitations/` | Send a workspace email invitation (auto-validates member quota). |

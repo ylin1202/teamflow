@@ -97,7 +97,6 @@ class SaasBackendTests(APITestCase):
             organization=self.org_a,
             plan="ENTERPRISE",
             status="active",
-            max_projects=150,
             stripe_price_id=settings.STRIPE_PRICE_ENTERPRISE or "price_enterprise_mock",
         )
 
@@ -108,6 +107,13 @@ class SaasBackendTests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data["plan"], "ENTERPRISE")
         self.assertEqual(response.data["max_projects"], 150)
+
+    def test_limit_is_not_stored_next_to_the_plan(self):
+        """
+        Target: The plan is the only source of the project limit.
+        Expected: Subscription has no copy of the limit that could go stale.
+        """
+        self.assertNotIn("max_projects", [field.name for field in Subscription._meta.get_fields()])
 
     def test_project_quota_usage_missing_header(self):
         """
@@ -167,16 +173,3 @@ class SaasBackendTests(APITestCase):
 
         # Ensure exactly one event log entry was created (Idempotency check)
         self.assertEqual(StripeEventLog.objects.filter(event_id=event_id).count(), 1)
-
-    # Celery Background Task Dispatch
-    @patch("core.tasks.send_subscription_welcome_email.delay")
-    def test_celery_task_dispatch(self, mock_celery_task):
-        """
-        Target: Verify Celery background task queuing.
-        Scenario: Dispatches welcome email upon subscription upgrade.
-        Expected: Task called once with target organization UUID.
-        """
-        from core.tasks import send_subscription_welcome_email
-
-        send_subscription_welcome_email.delay(str(self.org_a.id))
-        mock_celery_task.assert_called_once_with(str(self.org_a.id))
