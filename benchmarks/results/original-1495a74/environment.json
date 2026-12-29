@@ -1,0 +1,53 @@
+{
+  "uncommitted_changes": [],
+  "outbox": true,
+  "host": {
+    "cpu": "Apple M3 Max",
+    "logical_cpus": 14,
+    "ram_gb": 36.0,
+    "os": "macOS-26.6.2-arm64-arm-64bit-Mach-O"
+  },
+  "docker": {
+    "cpus": 14,
+    "ram_gb": 7.7,
+    "version": "28.0.4",
+    "limits_per_container": "none"
+  },
+  "k6": "k6 v2.1.0 (commit/devel, go1.26.4, darwin/arm64)",
+  "k6_location": "host",
+  "web_server": "manage.py runserver: 1 process, 1 thread per connection, DEBUG=True",
+  "celery_worker_containers": 1,
+  "other_containers_running": 7,
+  "tooling_commit": "bc50fbf15b68bf677408ef4ab284f996728f9ab4",
+  "variants": {
+    "original-sync": {
+      "commit": "1495a7410ea230a7241eebb6e6e1d8659c6938da",
+      "patch": "sync-sleep-800ms.patch",
+      "changed_files": [
+        "backend/core/views/organization.py"
+      ]
+    },
+    "original-async": {
+      "commit": "1495a7410ea230a7241eebb6e6e1d8659c6938da",
+      "patch": null,
+      "changed_files": []
+    },
+    "rowlock-async": {
+      "commit": "b3b33a78eb93be518c5675a986471d405e9cfae3",
+      "patch": null,
+      "changed_files": []
+    },
+    "norowlock-async": {
+      "commit": "b3b33a78eb93be518c5675a986471d405e9cfae3",
+      "patch": "no-invitation-row-lock.patch",
+      "changed_files": [
+        "backend/core/views/organization.py"
+      ]
+    }
+  },
+  "host_load_before": {
+    "load_average": "{ 2.49 2.48 2.88 }",
+    "cpu_percent_outside_docker": 17.8,
+    "busiest_process_percent": 4.9
+  }
+}
