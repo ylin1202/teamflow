@@ -1,0 +1,119 @@
+# commit 3fe8054cc26134f7485ac1be51a9a27f5592d76c, 2026-12-29T09:10:15Z
+# docker compose -f docker-compose.test.yml run --rm tests python manage.py test -v 2 core.test_concurrency.WebhookConcurrencyTests
+Found 3 test(s).
+Creating test database for alias 'default' ('test_d')...
+Operations to perform:
+  Synchronize unmigrated apps: allauth, corsheaders, dj_rest_auth, drf_spectacular, google, messages, rest_framework, staticfiles
+  Apply all migrations: account, admin, auth, authtoken, contenttypes, core, sessions, sites, socialaccount
+Synchronizing apps without migrations:
+  Creating tables...
+    Running deferred SQL...
+Running migrations:
+  Applying contenttypes.0001_initial... OK
+  Applying contenttypes.0002_remove_content_type_name... OK
+  Applying auth.0001_initial... OK
+  Applying auth.0002_alter_permission_name_max_length... OK
+  Applying auth.0003_alter_user_email_max_length... OK
+  Applying auth.0004_alter_user_username_opts... OK
+  Applying auth.0005_alter_user_last_login_null... OK
+  Applying auth.0006_require_contenttypes_0002... OK
+  Applying auth.0007_alter_validators_add_error_messages... OK
+  Applying auth.0008_alter_user_username_max_length... OK
+  Applying auth.0009_alter_user_last_name_max_length... OK
+  Applying auth.0010_alter_group_name_max_length... OK
+  Applying auth.0011_update_proxy_permissions... OK
+  Applying auth.0012_alter_user_first_name_max_length... OK
+  Applying core.0001_initial... OK
+  Applying account.0001_initial... OK
+  Applying account.0002_email_max_length... OK
+  Applying account.0003_alter_emailaddress_create_unique_verified_email... OK
+  Applying account.0004_alter_emailaddress_drop_unique_email... OK
+  Applying account.0005_emailaddress_idx_upper_email... OK
+  Applying account.0006_emailaddress_lower... OK
+  Applying account.0007_emailaddress_idx_email... OK
+  Applying account.0008_emailaddress_unique_primary_email_fixup... OK
+  Applying account.0009_emailaddress_unique_primary_email... OK
+  Applying admin.0001_initial... OK
+  Applying admin.0002_logentry_remove_auto_add... OK
+  Applying admin.0003_logentry_add_action_flag_choices... OK
+  Applying authtoken.0001_initial... OK
+  Applying authtoken.0002_auto_20160226_1747... OK
+  Applying authtoken.0003_tokenproxy... OK
+  Applying authtoken.0004_alter_tokenproxy_options... OK
+  Applying core.0002_document_task... OK
+  Applying core.0003_alter_project_created_at... OK
+  Applying core.0004_organizationinvitation_expires_at_and_more... OK
+  Applying core.0005_organization_plan_subscription_max_projects_and_more... OK
+  Applying core.0006_remove_subscription_cancel_at_period_end_and_more... OK
+  Applying core.0007_subscription_unpaid_status... OK
+  Applying core.0008_outboxtask... OK
+  Applying sessions.0001_initial... OK
+  Applying sites.0001_initial... OK
+  Applying sites.0002_alter_domain_unique... OK
+  Applying socialaccount.0001_initial... OK
+  Applying socialaccount.0002_token_max_lengths... OK
+  Applying socialaccount.0003_extra_data_default_dict... OK
+  Applying socialaccount.0004_app_provider_id_settings... OK
+  Applying socialaccount.0005_socialtoken_nullable_app... OK
+  Applying socialaccount.0006_alter_socialaccount_extra_data... OK
+System check identified no issues (2 silenced).
+test_50_simultaneous_deliveries_of_one_event (core.test_concurrency.WebhookConcurrencyTests.test_50_simultaneous_deliveries_of_one_event) ... [Webhook] Event evt_1 is being processed by another worker
+[Webhook] Event evt_1 is being processed by another worker
+[Webhook] Event evt_1 is being processed by another worker
+[Webhook] Event evt_1 is being processed by another worker
+[Webhook] Event evt_1 is being processed by another worker
+[Webhook] Event evt_1 is being processed by another worker
+[Webhook] Event evt_1 is being processed by another worker
+[Webhook] Event evt_1 is being processed by another worker
+[Webhook] Event evt_1 is being processed by another worker
+[Webhook] Event evt_1 is being processed by another worker
+[Webhook] Event evt_1 is being processed by another worker
+[Webhook] Event evt_1 is being processed by another worker
+[Webhook] Event evt_1 is being processed by another worker
+[Webhook] Event evt_1 is being processed by another worker
+[Webhook] Event evt_1 is being processed by another worker
+[Webhook] Event evt_1 is being processed by another worker
+[Webhook] Event evt_1 is being processed by another worker
+[Webhook] Event evt_1 is being processed by another worker
+[Webhook] Event evt_1 is being processed by another worker
+[Webhook] Event evt_1 is being processed by another worker
+[Webhook] Event evt_1 is being processed by another worker
+[Webhook] Event evt_1 is being processed by another worker
+[Webhook] Event evt_1 is being processed by another worker
+[Webhook] Event evt_1 is being processed by another worker
+[Webhook] Event evt_1 is being processed by another worker
+[Webhook] Event evt_1 is being processed by another worker
+[Webhook] Event evt_1 is being processed by another worker
+[Webhook] Event evt_1 is being processed by another worker
+[Webhook] Event evt_1 is being processed by another worker
+[Webhook] Event evt_1 is being processed by another worker
+[Webhook] Event evt_1 is being processed by another worker
+[Webhook] Event evt_1 is being processed by another worker
+[Webhook] Event evt_1 is being processed by another worker
+[Webhook] Event evt_1 is being processed by another worker
+[Webhook] Event evt_1 is being processed by another worker
+[Webhook] Event evt_1 is being processed by another worker
+[Webhook] Event evt_1 is being processed by another worker
+[Webhook] Event evt_1 is being processed by another worker
+[Webhook] Event evt_1 is being processed by another worker
+[Webhook] Event evt_1 is being processed by another worker
+[Webhook] Event evt_1 is being processed by another worker
+[Webhook] Event evt_1 is being processed by another worker
+[Webhook] Event evt_1 is being processed by another worker
+[Webhook] Event evt_1 is being processed by another worker
+[Webhook] Event evt_1 is being processed by another worker
+[Webhook] Event evt_1 is being processed by another worker
+[Webhook] Event evt_1 is being processed by another worker
+[Webhook] Event evt_1 is being processed by another worker
+[Webhook] Event evt_1 is being processed by another worker
+ok
+test_database_alone_prevents_double_processing (core.test_concurrency.WebhookConcurrencyTests.test_database_alone_prevents_double_processing)
+The worst case of an expired lock: all 50 deliveries believe they hold it. ... ok
+test_lock_that_really_expires_during_processing (core.test_concurrency.WebhookConcurrencyTests.test_lock_that_really_expires_during_processing) ... [Webhook] Event evt_1 is being processed by another worker
+ok
+
+----------------------------------------------------------------------
+Ran 3 tests in 2.008s
+
+OK
+Destroying test database for alias 'default' ('test_d')...
