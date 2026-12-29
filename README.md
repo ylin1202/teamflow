@@ -287,6 +287,8 @@ To defend against race conditions caused by payment gateway retries and transien
 │   │   │   └── page.tsx                  # Root path redirect page
 │   │   ├── components/                   # Shared React components
 │   │   │   ├── Header.tsx                # Top navigation bar
+│   │   │   ├── LoadError.tsx             # Error message with a retry button
+│   │   │   ├── OrgGate.tsx               # Waits for the workspace, resets pages on a switch
 │   │   │   ├── OrgProvider.tsx           # Organization context provider
 │   │   │   ├── OrgSwitcher.tsx           # Live workspace switcher
 │   │   │   ├── Providers.tsx             # Global session & state provider

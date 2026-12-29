@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback } from "react";
 import api from "@/lib/api";
 import { Plus, Trash2, FileText, Edit2, X, Save, Eye } from "lucide-react";
+import LoadError from "@/components/LoadError";
 import MarkdownRenderer from "./MarkdownRenderer";
 
 export interface Document {
@@ -20,6 +21,8 @@ interface MarkdownSpecsProps {
 
 export default function MarkdownSpecs({ projectId, canDelete }: MarkdownSpecsProps) {
   const [docs, setDocs] = useState<Document[]>([]);
+  const [isLoaded, setIsLoaded] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [docTitle, setDocTitle] = useState("");
   const [docContent, setDocContent] = useState("");
   const [isAddingDoc, setIsAddingDoc] = useState(false);
@@ -37,8 +40,11 @@ export default function MarkdownSpecs({ projectId, canDelete }: MarkdownSpecsPro
     try {
       const res = await api.get<Document[]>(`/api/documents/?project_id=${projectId}`);
       setDocs(res.data);
+      setIsLoaded(true);
+      setLoadFailed(false);
     } catch (err) {
       console.error("Failed to fetch document list", err);
+      setLoadFailed(true);
     }
   }, [projectId]);
 
@@ -198,7 +204,11 @@ export default function MarkdownSpecs({ projectId, canDelete }: MarkdownSpecsPro
         </form>
       )}
 
-      {docs.length === 0 ? (
+      {loadFailed && <LoadError message="Could not load the documents." onRetry={fetchDocs} />}
+
+      {!isLoaded ? (
+        !loadFailed && <p className="text-sm text-gray-500">Loading documents...</p>
+      ) : docs.length === 0 ? (
         <div className="bg-white border border-gray-200 rounded-xl p-10 text-center text-gray-400 text-sm">
           No spec documents written for this project yet.
         </div>
