@@ -127,6 +127,7 @@ class SubscriptionStatus(models.TextChoices):
     CANCELED = "canceled", _("Canceled")
     CANCELING = "canceling", _("Canceling at Period End")
     INCOMPLETE = "incomplete", _("Incomplete")
+    UNPAID = "unpaid", _("Unpaid")
 
 
 # Subscription Plan Tier Choices

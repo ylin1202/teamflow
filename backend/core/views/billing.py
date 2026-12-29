@@ -13,7 +13,7 @@ from rest_framework.response import Response
 
 from core.models import Organization, Subscription, Project
 from core.permissions import IsOrganizationMember, IsOrganizationOwner
-from core.services.stripe_service import StripeWebhookService
+from core.services.stripe_service import EventInProgress, StripeWebhookService
 
 # Project creation limits per subscription plan
 PLAN_PROJECT_LIMITS = {
@@ -61,8 +61,13 @@ def stripe_webhook_view(request):
 
     # 2. Delegate to Service Layer (Handles Redis distributed locks and DB idempotency)
     try:
-        StripeWebhookService.handle_event(event)
+        if not StripeWebhookService.handle_event(event):
+            return JsonResponse({"error": "Event has no id"}, status=400)
         return JsonResponse({"status": "success"}, status=200)
+    except EventInProgress as e:
+        # Not a 2xx on purpose: if the other worker dies, Stripe has to send this again.
+        logger.warning(f"[Webhook] {e}")
+        return JsonResponse({"error": "Event is being processed, retry later"}, status=409)
     except Exception as e:
         logger.error(f"[Webhook Error] Service Exception: {e}", exc_info=True)
         return JsonResponse({"error": "Internal server error"}, status=500)
@@ -89,6 +94,9 @@ class CreateCheckoutSessionView(APIView):
                 {"detail": "Missing price_id or X-Organization-ID header."}, 
                 status=status.HTTP_400_BAD_REQUEST
             )
+
+        if not isinstance(price_id, str) or price_id not in StripeWebhookService.PRICE_MAP:
+            return Response({"detail": "Unknown price_id."}, status=status.HTTP_400_BAD_REQUEST)
 
         try:
             frontend_url = getattr(settings, "FRONTEND_URL", "http://localhost:3000")
