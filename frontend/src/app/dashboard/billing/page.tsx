@@ -30,7 +30,7 @@ const PLANS = [
     level: 2,
     name: "Pro Plan",
     priceId: "price_1TydLmCNxWb8kewb67uOfeOK",
-    price: "$29",
+    price: "US$25",
     period: "/ one-time",
     projectLimit: 25,
     memberLimit: null, // Unlimited members
@@ -45,7 +45,7 @@ const PLANS = [
     level: 3,
     name: "Enterprise",
     priceId: "price_1TydLXCNxWb8kewbppCnxt9M",
-    price: "$50",
+    price: "US$50",
     period: "/ one-time",
     projectLimit: 150,
     memberLimit: null, // Unlimited members
