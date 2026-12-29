@@ -11,14 +11,14 @@ from core.views.billing import PLAN_PROJECT_LIMITS
 class ProjectViewSet(TenantBaseViewSet):
     """
     Workspace Project ViewSet:
-    - MEMBER+: List, retrieve, create, and update projects.
-    - ADMIN/OWNER: Delete projects.
+    - MEMBER+: List, retrieve, and create projects.
+    - ADMIN/OWNER: Update and delete projects.
     """
     queryset = Project.objects.all()
     serializer_class = ProjectSerializer
 
     def get_permissions(self):
-        if self.action == "destroy":
+        if self.action in ["update", "partial_update", "destroy"]:
             return [permissions.IsAuthenticated(), IsOrganizationAdmin()]
         return [permissions.IsAuthenticated(), IsOrganizationMember()]
 

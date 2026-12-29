@@ -12,7 +12,7 @@ from rest_framework.views import APIView
 from rest_framework.response import Response
 
 from core.models import Organization, Subscription, Project
-from core.permissions import IsOrganizationOwner
+from core.permissions import IsOrganizationMember, IsOrganizationOwner
 from core.services.stripe_service import StripeWebhookService
 
 # Project creation limits per subscription plan
@@ -113,7 +113,7 @@ class SubscriptionStatusView(APIView):
     """
     Retrieves current workspace subscription status and quota tier metadata.
     """
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, IsOrganizationMember]
 
     def get(self, request):
         org_id = request.headers.get("X-Organization-ID")
@@ -140,7 +140,7 @@ class ProjectQuotaUsageView(APIView):
     """
     Returns current project creation count and maximum allowed quota for the workspace.
     """
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, IsOrganizationMember]
 
     def get(self, request):
         org_id = request.headers.get("X-Organization-ID")
