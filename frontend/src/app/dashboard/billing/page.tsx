@@ -1,16 +1,12 @@
 "use client";
 
-import { useState, useEffect, useCallback, Suspense } from "react";
+import { useState, useEffect, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import { useOrgStore } from "@/store/useOrgStore";
 import api from "@/lib/api";
+import { loadUsage } from "@/lib/usage";
+import { useLoad } from "@/hooks/useLoad";
 import LoadError from "@/components/LoadError";
-
-interface OrgProjectUsage {
-  plan: string;
-  current_projects: number;
-  max_projects: number;
-}
 
 const PLANS = [
   {
@@ -60,39 +56,13 @@ const PLANS = [
 function BillingContent() {
   const { currentOrg, fetchOrganizations } = useOrgStore();
   const searchParams = useSearchParams();
-  const [usage, setUsage] = useState<OrgProjectUsage | null>(null);
-  const [loadFailed, setLoadFailed] = useState(false);
-  const [loadingPriceId, setLoadingPriceId] = useState<string | null>(null);
 
-  // 1. Fetch current organization's project usage count and plan details
-  const fetchUsage = useCallback(async () => {
-    if (!currentOrg?.id || currentOrg.role !== "OWNER") return;
-    try {
-      const config = {
-        headers: { "X-Organization-ID": currentOrg.id },
-      };
-      const res = await api.get<OrgProjectUsage>("/api/billing/project-usage/", config);
-      setUsage(res.data);
-      setLoadFailed(false);
-    } catch (err) {
-      console.error("Failed to fetch project quota status", err);
-      setLoadFailed(true);
-    }
-  }, [currentOrg?.id, currentOrg?.role]);
-
-  useEffect(() => {
-    fetchUsage();
-  }, [fetchUsage]);
-
-  // 2. Listen for Stripe redirect URL containing ?success=true to refresh Org Store and usage data
+  // After the Stripe redirect (?success=true), refresh the workspaces. The usage is loaded with the page anyway.
   useEffect(() => {
     if (searchParams.get("success") === "true") {
-      fetchUsage();
-      if (fetchOrganizations) {
-        fetchOrganizations();
-      }
+      fetchOrganizations();
     }
-  }, [searchParams, fetchUsage, fetchOrganizations]);
+  }, [searchParams, fetchOrganizations]);
 
   // Access Control: Display Access Denied view for non-OWNER roles
   if (currentOrg && currentOrg.role !== "OWNER") {
@@ -122,7 +92,15 @@ function BillingContent() {
     );
   }
 
-  // 3. Trigger Stripe One-time Checkout
+  return <PlanOverview />;
+}
+
+function PlanOverview() {
+  const { currentOrg } = useOrgStore();
+  const { data: usage, failed: loadFailed, reload: fetchUsage } = useLoad(loadUsage);
+  const [loadingPriceId, setLoadingPriceId] = useState<string | null>(null);
+
+  // Trigger Stripe One-time Checkout
   const handleSubscribe = async (priceId: string) => {
     if (!priceId || !currentOrg?.id) return;
     setLoadingPriceId(priceId);
@@ -137,7 +115,7 @@ function BillingContent() {
         config
       );
       if (res.data.url) {
-        window.location.href = res.data.url;
+        window.location.assign(res.data.url);
       }
     } catch (err) {
       console.error("Failed to create Checkout Session", err);

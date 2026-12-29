@@ -18,12 +18,6 @@ declare module "next-auth/jwt" {
   }
 }
 
-// For server-side communication within containers, prioritize http://web:8000 to avoid localhost connection issues
-const BACKEND_URL =
-  process.env.BACKEND_INTERNAL_URL ||
-  process.env.NEXT_PUBLIC_API_BASE_URL ||
-  "http://web:8000";
-
 export const authOptions: NextAuthOptions = {
   providers: [
     GoogleProvider({
@@ -35,6 +29,7 @@ export const authOptions: NextAuthOptions = {
     async signIn({ user, account }) {
       if (account?.provider === "google") {
         try {
+          // For server-side communication within containers, prioritize http://web:8000 to avoid localhost connection issues
           const BACKEND_URL =
             process.env.BACKEND_INTERNAL_URL ||
             process.env.NEXT_PUBLIC_API_BASE_URL ||

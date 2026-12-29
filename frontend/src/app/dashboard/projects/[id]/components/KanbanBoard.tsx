@@ -1,7 +1,8 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useCallback } from "react";
 import api from "@/lib/api";
+import { useLoad } from "@/hooks/useLoad";
 import { Plus, CheckCircle2, Clock, ListTodo, Trash2, FileText, Edit2, X, Eye, GripVertical } from "lucide-react";
 import LoadError from "@/components/LoadError";
 import MarkdownRenderer from "./MarkdownRenderer";
@@ -40,44 +41,29 @@ interface KanbanBoardProps {
 }
 
 export default function KanbanBoard({ projectId, canDelete }: KanbanBoardProps) {
-  const [tasks, setTasks] = useState<Task[]>([]);
-  const [isLoaded, setIsLoaded] = useState(false);
-  const [loadFailed, setLoadFailed] = useState(false);
+  const loadTasks = useCallback(
+    async () => (await api.get<Task[]>(`/api/tasks/?project_id=${projectId}`)).data,
+    [projectId]
+  );
+  const { data: tasks, setData: setTasks, failed: loadFailed, reload: fetchTasks } = useLoad(loadTasks);
   const [taskTitle, setTaskTitle] = useState("");
   const [taskDesc, setTaskDesc] = useState("");
   const [isAddingTask, setIsAddingTask] = useState(false);
   const [isTaskLoading, setIsTaskLoading] = useState(false);
   const [descTab, setDescTab] = useState<"edit" | "preview">("edit");
 
-  // 拖曳與換欄狀態
+  // Drag and drop between columns
   const [drag, setDrag] = useState<Drag | null>(null);
   const [savingIds, setSavingIds] = useState<string[]>([]);
   const [moveError, setMoveError] = useState("");
 
-  // Task 編輯 Modal 狀態
+  // Task edit modal
   const [editingTask, setEditingTask] = useState<Task | null>(null);
   const [editTaskTitle, setEditTaskTitle] = useState("");
   const [editTaskDesc, setEditTaskDesc] = useState("");
   const [editTaskStatus, setEditTaskStatus] = useState<Task["status"]>("todo");
   const [editTaskDescTab, setEditTaskDescTab] = useState<"edit" | "preview">("edit");
   const [isUpdatingTask, setIsUpdatingTask] = useState(false);
-
-  const fetchTasks = useCallback(async () => {
-    if (!projectId) return;
-    try {
-      const res = await api.get<Task[]>(`/api/tasks/?project_id=${projectId}`);
-      setTasks(res.data);
-      setIsLoaded(true);
-      setLoadFailed(false);
-    } catch (err) {
-      console.error("Failed to fetch task list", err);
-      setLoadFailed(true);
-    }
-  }, [projectId]);
-
-  useEffect(() => {
-    fetchTasks();
-  }, [fetchTasks]);
 
   const handleCreateTask = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -133,7 +119,7 @@ export default function KanbanBoard({ projectId, canDelete }: KanbanBoardProps) 
   const moveTask = async (task: Task, newStatus: Task["status"]) => {
     if (task.status === newStatus || savingIds.includes(task.id)) return;
     const setStatus = (status: Task["status"]) =>
-      setTasks((prev) => prev.map((t) => (t.id === task.id ? { ...t, status } : t)));
+      setTasks((prev) => prev && prev.map((t) => (t.id === task.id ? { ...t, status } : t)));
 
     setMoveError("");
     setSavingIds((prev) => [...prev, task.id]);
@@ -359,10 +345,10 @@ export default function KanbanBoard({ projectId, canDelete }: KanbanBoardProps) 
       )}
 
       {loadFailed && <LoadError message="Could not load the tasks." onRetry={fetchTasks} />}
-      {!isLoaded && !loadFailed && <p className="text-sm text-gray-500">Loading tasks...</p>}
+      {!tasks && !loadFailed && <p className="text-sm text-gray-500">Loading tasks...</p>}
 
       {/* Kanban Board Grid */}
-      {isLoaded && <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+      {tasks && <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
         <div data-column="todo" className={`bg-gray-50 p-4 rounded-xl space-y-3 border border-gray-200 ${drag?.over === "todo" ? "ring-2 ring-blue-400" : ""}`}>
           <div className="flex items-center justify-between font-semibold text-gray-700 pb-2 border-b border-gray-200 text-sm">
             <span className="flex items-center gap-2"><ListTodo className="w-4 h-4 text-gray-500" /> To Do</span>

@@ -1,9 +1,12 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { useOrgStore } from "@/store/useOrgStore";
 import api from "@/lib/api";
+import { apiErrorMessage } from "@/lib/errors";
+import { loadUsage } from "@/lib/usage";
+import { useLoad } from "@/hooks/useLoad";
 import LoadError from "@/components/LoadError";
 
 interface Member {
@@ -22,10 +25,15 @@ interface Invitation {
   created_at: string;
 }
 
-interface OrgQuotaUsage {
-  plan: string;
-  current_projects: number;
-  max_projects: number;
+async function loadTeam() {
+  const [members, invitations] = await Promise.all([
+    api.get<Member[]>("/api/org-members/"),
+    api.get<Invitation[]>("/api/invitations/"),
+  ]);
+  return {
+    members: members.data,
+    invitations: invitations.data.filter((inv) => !inv.is_accepted),
+  };
 }
 
 // Plan member limit configurations (Free: 3 members, Pro/Enterprise: null for unlimited)
@@ -38,46 +46,29 @@ const PLAN_MEMBER_LIMITS: Record<string, number | null> = {
 export default function TeamPage() {
   const { currentOrg } = useOrgStore();
 
-  const [members, setMembers] = useState<Member[]>([]);
-  const [invitations, setInvitations] = useState<Invitation[]>([]);
-  const [quota, setQuota] = useState<OrgQuotaUsage | null>(null);
+  // Loaded separately: the members are still shown if only the plan fails
+  const { data: team, failed: teamFailed, isLoading: teamLoading, reload: reloadTeam } = useLoad(loadTeam);
+  const { data: quota, failed: quotaFailed, isLoading: quotaLoading, reload: reloadQuota } = useLoad(loadUsage);
+  const members = team?.members ?? [];
+  const invitations = team?.invitations ?? [];
+  const isLoaded = team !== null;
+  const isLoading = teamLoading || quotaLoading;
+  const loadError = teamFailed
+    ? "Could not load the team."
+    : quotaFailed
+    ? "Could not load the plan and its member limit."
+    : "";
+  const fetchTeamData = () => {
+    reloadTeam();
+    reloadQuota();
+  };
 
   const [email, setEmail] = useState("");
   const [role, setRole] = useState("MEMBER");
-  const [isLoading, setIsLoading] = useState(true);
-  const [loadError, setLoadError] = useState("");
-  const [isLoaded, setIsLoaded] = useState(false);
   const [isSending, setIsSending] = useState(false);
 
   // Only OWNER or ADMIN can send invitations, revoke invitations, and update member permissions
   const canManageTeam = currentOrg?.role === "OWNER" || currentOrg?.role === "ADMIN";
-
-  const fetchTeamData = useCallback(async () => {
-    setIsLoading(true);
-    try {
-      const [membersRes, invitesRes, quotaRes] = await Promise.all([
-        api.get<Member[]>("/api/org-members/"),
-        api.get<Invitation[]>("/api/invitations/"),
-        // The members are still shown if only the plan fails
-        api.get<OrgQuotaUsage>("/api/billing/project-usage/").catch(() => null),
-      ]);
-
-      setMembers(membersRes.data);
-      setInvitations(invitesRes.data.filter((inv) => !inv.is_accepted));
-      setIsLoaded(true);
-      if (quotaRes) setQuota(quotaRes.data);
-      setLoadError(quotaRes ? "" : "Could not load the plan and its member limit.");
-    } catch (err) {
-      console.error("Failed to fetch team data", err);
-      setLoadError("Could not load the team.");
-    } finally {
-      setIsLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    fetchTeamData();
-  }, [fetchTeamData]);
 
   // Member quota calculations
   const currentPlan = quota?.plan?.toUpperCase();
@@ -100,12 +91,12 @@ export default function TeamPage() {
       setEmail("");
       fetchTeamData();
       alert("Invitation sent successfully!");
-    } catch (err: any) {
+    } catch (err) {
       console.error("Failed to send invitation", err);
-      const errMsg =
-        err.response?.data?.detail ||
-        err.response?.data?.error ||
-        "Failed to send invitation. Please verify whether the email is already in the team or the quota limit has been reached.";
+      const errMsg = apiErrorMessage(
+        err,
+        "Failed to send invitation. Please verify whether the email is already in the team or the quota limit has been reached."
+      );
       alert(errMsg);
     } finally {
       setIsSending(false);
